@@ -92,6 +92,8 @@
 			"behaviorDesc": "Elige cómo aparece el dock",
 			"previews": "Vistas previas de apps",
 			"previewsDesc": "Mostrar miniaturas de ventanas al pasar el mouse",
+			"showHiddenIcons": "Mostrar íconos ocultos de la bandeja",
+			"showHiddenIconsDesc": "Agrega un botón al dock; las apps en segundo plano sin anclar se mueven ahí",
 			"iconOnly": "Solo íconos",
 			"iconOnlyDesc": "Quitar el fondo y el margen de los íconos",
 			"winNumber": "Atajos Win+Número",
@@ -185,12 +187,19 @@
 		}
 	},
 	"dock": {
+		"tray": {
+			"title": "Mostrar íconos ocultos",
+			"empty": "No hay íconos ocultos en la bandeja",
+			"iconLabel": "{{name}}, ícono de bandeja {{index}}"
+		},
 		"menu": {
 			"openNewInstance": "Abrir nueva ventana",
 			"pin": "Anclar al dock",
 			"unpin": "Desanclar del dock",
 			"changeIcon": "Cambiar ícono...",
 			"resetIcon": "Restablecer ícono",
+			"hideInBackground": "Ocultar del dock en segundo plano",
+			"showInBackground": "Mostrar en el dock en segundo plano",
 			"addApp": "Agregar app al dock...",
 			"bloomOptions": "Opciones de Bloom",
 			"quitApp": "Cerrar {{name}}"
@@ -199,6 +208,7 @@
 			"openSettings": "Abrir Configuración",
 			"restart": "Reiniciar Bloom",
 			"clearIconCache": "Borrar caché de íconos",
+			"showHiddenBackground": "Mostrar apps ocultas en segundo plano",
 			"quit": "Salir de Bloom"
 		},
 		"addApp": {
@@ -216,7 +226,8 @@
 			"imageAlt": "Vista previa {{index}}"
 		},
 		"toast": {
-			"setIconFailed": "No se pudo cambiar el ícono"
+			"setIconFailed": "No se pudo cambiar el ícono",
+			"actionFailed": "No se pudo completar esta acción."
 		}
 	},
 	"notch": {
@@ -271,6 +282,23 @@
 			"restartBloom": "Reiniciar Bloom",
 			"volume": "Volumen",
 			"brightness": "Brillo"
+		},
+		"system": {
+			"title": "Sistema",
+			"processor": "Procesador",
+			"memory": "Memoria",
+			"storage": "Almacenamiento",
+			"network": "Red",
+			"graphics": "Gráficos",
+			"coreCount_one": "{{count}} núcleo",
+			"coreCount_other": "{{count}} núcleos",
+			"ofTotal": "de {{total}}",
+			"freeOfTotal": "libre de {{total}}",
+			"download": "↓ {{value}}",
+			"upload": "↑ {{value}}",
+			"quiet": "En reposo",
+			"active": "Activo",
+			"busy": "Ocupado"
 		}
 	},
 	"weather": {
@@ -512,6 +540,7 @@
 			"close": "Cerrar",
 			"allWindows": "todas las ventanas",
 			"window": "ventana",
+			"installedApps": "Apps instaladas",
 			"powerOptions": "Opciones de energía",
 			"deviceManager": "Administrador de dispositivos",
 			"networkConnections": "Conexiones de red",
@@ -601,15 +630,19 @@
 		"generalTab": {
 			"welcomeToBloom": "Te damos la bienvenida a Bloom",
 			"replaySetupAndTheQuickGuide": "Repetir la configuración inicial y la guía rápida",
-			"openSetup": "Abrir configuración inicial"
+			"openSetup": "Abrir configuración inicial",
+			"saveBeforeSetup": "Guarda tu configuración correctamente antes de abrir la configuración inicial."
 		},
 		"notchTab": {
+			"atLeastOnePanel": "El notch necesita al menos un panel",
 			"restOnTheTopEdgeForNotchedgedelayMsToReveal": "Deja el mouse {{notchEdgeDelay}} ms en el borde superior para mostrarlo",
 			"panels": "Paneles",
 			"mondayFirstCalendar": "Calendario desde el lunes",
 			"startEachWeekOnMondayInsteadOfSunday": "Empezar cada semana en lunes en lugar de domingo",
 			"commandCenter": "Centro de control",
 			"quickTogglesWiFiAndBluetooth": "Accesos rápidos, Wi-Fi y Bluetooth",
+			"system": "Sistema",
+			"systemPanelDesc": "CPU, memoria, almacenamiento, red y gráficos en vivo. Los widgets del sistema lo abren.",
 			"connectedDevices": "Dispositivos conectados",
 			"batteriesAndAudioOfYourConnectedDevices": "Batería y audio de tus dispositivos conectados",
 			"rememberLastPanel": "Recordar el último panel",
@@ -626,7 +659,9 @@
 		},
 		"previewDock": {
 			"dockIsOff": "El dock está desactivado",
-			"previewName": "Vista previa de {{name}}"
+			"previewName": "Vista previa de {{name}}",
+			"folders": "Carpetas",
+			"customFolder": "Carpeta personalizada"
 		},
 		"previewMediaPlayer": {
 			"sampleTrack": "Canción de ejemplo",
@@ -698,6 +733,7 @@
 		"panels": {
 			"calendar": "Calendario",
 			"command-center": "Centro de control",
+			"system": "Sistema",
 			"devices": "Dispositivos"
 		},
 		"themes": {
@@ -763,7 +799,13 @@
 		"error": "Error de sesión",
 		"resolved": "Reanudado",
 		"stopped": "Detenido",
-		"description": "{{agent}} · {{project}}: {{status}}"
+		"description": "{{agent}} · {{project}}: {{status}}",
+		"sessions": "Sesiones de agentes",
+		"showSessions_one": "Mostrar 1 sesión de agente",
+		"showSessions_other": "Mostrar {{count}} sesiones de agentes",
+		"hideSessions": "Ocultar sesiones de agentes",
+		"unreadBadge_one": "{{count}} sesión de agente necesita revisión. Enfoca la sesión superior.",
+		"unreadBadge_other": "{{count}} sesiones de agentes necesitan revisión. Enfoca la sesión superior."
 	},
 	"integrations": {
 		"agents": "Agentes de IA",
