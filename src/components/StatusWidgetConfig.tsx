@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
 	DndContext,
 	DragOverlay,
@@ -80,6 +81,15 @@ function PoolChip({ id }: { id: string }) {
 	);
 }
 
+/*
+ * Settings applies the interface scale with CSS `zoom` on its container, but
+ * dnd-kit measures rects and pointer movement in on-screen pixels, which
+ * already include that zoom. A transform set inside the zoomed tree is zoomed
+ * again, so it is divided by the zoom here, and the drag overlay is portalled
+ * out of the tree (see StatusWidgetConfig).
+ */
+const CssZoomContext = createContext(1);
+
 /* ── Sortable placed chip ── */
 function SortablePlacedChip({
 	id,
@@ -101,9 +111,12 @@ function SortablePlacedChip({
 	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
 		id
 	});
+	const zoom = useContext(CssZoomContext);
 
 	const style = {
-		transform: CSS.Transform.toString(transform),
+		transform: CSS.Transform.toString(
+			transform && { ...transform, x: transform.x / zoom, y: transform.y / zoom }
+		),
 		transition,
 		opacity: isDragging ? 0.4 : 1,
 		zIndex: isDragging ? 50 : ("auto" as const)
@@ -205,6 +218,8 @@ interface StatusWidgetConfigProps {
 export function StatusWidgetConfig({ value, onChange }: StatusWidgetConfigProps) {
 	const [config, setConfig] = useState<WidgetConfig>(() => value || DEFAULT_CONFIG);
 	const [activeId, setActiveId] = useState<string | null>(null);
+	const [zoom, setZoom] = useState(1);
+	const containerRef = useRef<HTMLDivElement>(null);
 	const draggedFromZone = useRef<"left" | "right" | null>(null);
 
 	useEffect(() => {
@@ -259,6 +274,7 @@ export function StatusWidgetConfig({ value, onChange }: StatusWidgetConfigProps)
 		(event: DragStartEvent) => {
 			const id = event.active.id as string;
 			setActiveId(id);
+			setZoom(containerRef.current?.currentCSSZoom || 1);
 			const zone = getZoneOf(id);
 			draggedFromZone.current = zone === "pool" ? null : (zone as "left" | "right" | null);
 		},
@@ -351,43 +367,54 @@ export function StatusWidgetConfig({ value, onChange }: StatusWidgetConfigProps)
 			onDragStart={handleDragStart}
 			onDragEnd={handleDragEnd}
 		>
-			<div className="widget-config">
-				<DropZone
-					id="zone-left"
-					side="left"
-					items={config.left}
-					onSwap={swapSide}
-					onRemove={remove}
-					onMove={moveInSide}
-				/>
-				<DropZone
-					id="zone-right"
-					side="right"
-					items={config.right}
-					onSwap={swapSide}
-					onRemove={remove}
-					onMove={moveInSide}
-				/>
+			<CssZoomContext.Provider value={zoom}>
+				<div className="widget-config" ref={containerRef}>
+					<DropZone
+						id="zone-left"
+						side="left"
+						items={config.left}
+						onSwap={swapSide}
+						onRemove={remove}
+						onMove={moveInSide}
+					/>
+					<DropZone
+						id="zone-right"
+						side="right"
+						items={config.right}
+						onSwap={swapSide}
+						onRemove={remove}
+						onMove={moveInSide}
+					/>
 
-				{pool.length > 0 && (
-					<div className="widget-config-pool">
-						<div className="widget-config-pool-chips">
-							{pool.map((id) => (
-								<PoolChip key={id} id={id} />
-							))}
+					{pool.length > 0 && (
+						<div className="widget-config-pool">
+							<div className="widget-config-pool-chips">
+								{pool.map((id) => (
+									<PoolChip key={id} id={id} />
+								))}
+							</div>
 						</div>
-					</div>
-				)}
-			</div>
+					)}
+				</div>
+			</CssZoomContext.Provider>
 
-			<DragOverlay>
-				{activeDef ? (
-					<div className="widget-pill widget-pill--dragging">
-						<activeDef.icon size={12} strokeWidth={2} style={{ color: activeDef.color }} />
-						<span>{t(activeDef.labelKey)}</span>
-					</div>
-				) : null}
-			</DragOverlay>
+			{/* Outside the zoomed (and backdrop-filtered) Settings tree, the
+			    overlay's fixed position lines up with the pointer; the inner
+			    zoom keeps the chip at the scaled size. */}
+			{createPortal(
+				<DragOverlay>
+					{activeDef ? (
+						<div
+							className="widget-pill widget-pill--dragging"
+							style={{ zoom, verticalAlign: "top" }}
+						>
+							<activeDef.icon size={12} strokeWidth={2} style={{ color: activeDef.color }} />
+							<span>{t(activeDef.labelKey)}</span>
+						</div>
+					) : null}
+				</DragOverlay>,
+				document.body
+			)}
 		</DndContext>
 	);
 }
