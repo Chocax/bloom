@@ -1609,8 +1609,10 @@ const Dock = memo(function Dock() {
 		<div className={`dock-container ${isDragging ? "dragging" : ""}`} onClick={closeMenu}>
 			<div
 				style={{
-					width: "100%",
-					height: "100%",
+					// EXPERIMENT B (idle blur, #477): scale with CSS zoom instead of a transform.
+					zoom: scale,
+					width: `${100 / scale}%`,
+					height: `${100 / scale}%`,
 					display: "flex",
 					justifyContent: "center",
 					alignItems: "flex-end"
@@ -1650,7 +1652,7 @@ const Dock = memo(function Dock() {
 						borderBottomLeftRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						borderBottomRightRadius: (isImpacted || isExpanded) && !isHidden && isVisible ? 0 : 17,
 						opacity: isVisible ? 1 : 0,
-						scale: scale
+						scale: 1
 					}}
 					transition={{
 						y: { type: "spring", stiffness: 400, damping: 35, mass: 0.8 },
