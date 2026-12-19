@@ -867,3 +867,9 @@ body {
 	background: #888;
 	box-shadow: none;
 }
+
+/* EXPERIMENT E (idle blur, #477): hovered icons get a transform and render
+   sharp. Give idle icons a no-op transform so they render the same way. */
+.dock-icon img {
+	transform: translateZ(0);
+}
