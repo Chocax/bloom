@@ -4,6 +4,7 @@ import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
@@ -272,9 +273,18 @@ const Dock = memo(function Dock() {
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
-	const [scale, setScale] = useState(() =>
+	// EXPERIMENT C (idle blur, #477): apply the interface scale as webview zoom,
+	// so the dock is laid out and rasterized at its real size. Every layout
+	// calculation below that used to undo a CSS scale now sees 1.
+	const [userScale, setScale] = useState(() =>
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
 	);
+	const scale = 1;
+	useEffect(() => {
+		getCurrentWebview()
+			.setZoom(userScale)
+			.catch(() => {});
+	}, [userScale]);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
 	const updateDockRectRef = useRef<() => void>(() => {});
