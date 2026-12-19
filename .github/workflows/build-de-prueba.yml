@@ -1,0 +1,60 @@
+# Compila Bloom para probarlo sin instalar nada. Deja un bloom.exe portable
+# que se descarga desde la pestaña Actions.
+# - En la rama pruebas-build: compila el PR de little-systems/bloom indicado en PR_NUMBER.
+# - En ramas exp/...: compila esa misma rama de este fork (experimentos).
+name: Build de prueba de un PR
+
+on:
+  push:
+    branches: [pruebas-build, "exp/**"]
+  workflow_dispatch:
+
+env:
+  PR_NUMBER: "482" # #477: iconos de 256 px + zoom del webview + cache v2
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Descargar el codigo del PR
+        if: ${{ !startsWith(github.ref_name, 'exp/') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: little-systems/bloom
+          ref: refs/pull/${{ env.PR_NUMBER }}/head
+
+      - name: Descargar la rama de experimento
+        if: ${{ startsWith(github.ref_name, 'exp/') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Mostrar el commit que se va a compilar
+        run: git log -1 --oneline
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.0
+
+      - name: Instalar dependencias
+        run: bun install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.95.0
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - name: Compilar Bloom (exe portable, sin instalador)
+        run: bun run tauri build --no-bundle
+
+      - name: Subir el exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ startsWith(github.ref_name, 'exp/') && format('bloom-exp-{0}', github.run_number) || format('bloom-pr-{0}', env.PR_NUMBER) }}
+          path: src-tauri/target/release/bloom.exe
+          retention-days: 7
