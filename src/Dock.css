@@ -867,3 +867,11 @@ body {
 	background: #888;
 	box-shadow: none;
 }
+
+/* EXPERIMENT A (idle blur, #477): framer-motion marks animated elements with
+   will-change: transform, which can keep the dock rasterized at 1x and then
+   stretched by the interface scale. Let Chromium re-raster at the real size. */
+.dock,
+.dock * {
+	will-change: auto !important;
+}
