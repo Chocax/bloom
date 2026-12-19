@@ -188,6 +188,9 @@ const Dock = memo(function Dock() {
 	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
 	const pendingIconsRef = useRef(new Set<string>());
+	// Keys whose icon was fetched at dock size (256 px). The tray popup fetches the
+	// smaller shell icon, so an app pinned after showing there fetches again.
+	const largeIconKeysRef = useRef(new Set<string>());
 	const iconGenerationRef = useRef(0);
 	const [, setIconsTick] = useState(0);
 	const [dockMode, setDockMode] = useState(() => {
@@ -492,7 +495,7 @@ const Dock = memo(function Dock() {
 
 			const pinned = await invoke<AppInfo[]>("load_pinned_apps");
 			setPinnedApps(pinned.map((a) => ({ ...a, is_pinned: true })));
-			pinned.forEach((app) => fetchIcon(app.path, app.name));
+			pinned.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 
 			// Warm the installed-apps cache in the background so the add-app
 			// popup opens with data ready instead of waiting on the scan.
@@ -519,7 +522,7 @@ const Dock = memo(function Dock() {
 					const next = prev.map((a, i) => ({ ...a, name: refreshed[i].name, path: refreshed[i].path }));
 					if (!next.some((a, i) => a.name !== prev[i].name || a.path !== prev[i].path)) return prev;
 					next.forEach((a, i) => {
-						if (a.path !== prev[i].path) fetchIcon(a.path, a.name);
+						if (a.path !== prev[i].path) fetchIcon(a.path, a.name, undefined, true);
 					});
 					// Pins are otherwise saved only when they change; keep the corrections.
 					queueMicrotask(() => {
@@ -658,8 +661,8 @@ const Dock = memo(function Dock() {
 					: next;
 			});
 
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
-			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
+			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd, true));
 		};
 
 		poll();
@@ -678,24 +681,27 @@ const Dock = memo(function Dock() {
 		};
 	}, [isDragging, pinnedApps]);
 
-	const fetchIcon = async (path: string, name?: string, hwnd?: number) => {
+	const fetchIcon = async (path: string, name?: string, hwnd?: number, large = false) => {
 		// This is an internal launch target, not an executable the shell can resolve.
 		if (path === "bloom-settings") return;
 		const isHost = isBrowserHost(path);
 		const cacheKey =
 			isHost && name ? `${path}:${name.toLowerCase()}` : hwnd ? `${path}-${hwnd}` : path;
 
-		if (iconsRef.current[cacheKey] || pendingIconsRef.current.has(cacheKey)) return;
+		const cached = iconsRef.current[cacheKey] && (!large || largeIconKeysRef.current.has(cacheKey));
+		if (cached || pendingIconsRef.current.has(cacheKey)) return;
 		pendingIconsRef.current.add(cacheKey);
 		const generation = iconGenerationRef.current;
 		try {
 			const icon = await invoke<string | null>("get_app_icon", {
 				path,
 				name: name || null,
-				hwnd: hwnd || null
+				hwnd: hwnd || null,
+				large
 			});
 			if (icon && generation === iconGenerationRef.current) {
 				iconsRef.current[cacheKey] = icon;
+				if (large) largeIconKeysRef.current.add(cacheKey);
 				if (!isHost) iconsRef.current[path] = icon;
 				setIconsTick((t) => t + 1);
 			}
@@ -713,9 +719,10 @@ const Dock = memo(function Dock() {
 			await invoke("clear_icon_cache");
 			iconGenerationRef.current += 1;
 			pendingIconsRef.current.clear();
+			largeIconKeysRef.current.clear();
 			iconsRef.current = {};
 			setIconsTick((t) => t + 1);
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 		} catch (e) {
 			console.error("Failed to clear icon cache:", e);
 		}
@@ -767,7 +774,7 @@ const Dock = memo(function Dock() {
 			delete iconsRef.current[app.path];
 			if (app.hwnd) delete iconsRef.current[`${app.path}-${app.hwnd}`];
 			setIconsTick((t) => t + 1);
-			fetchIcon(app.path, app.name, app.hwnd);
+			fetchIcon(app.path, app.name, app.hwnd, true);
 		} catch (err) {
 			console.error("Failed to remove custom icon:", err);
 		}
@@ -846,7 +853,7 @@ const Dock = memo(function Dock() {
 			// pin is repaired when the new list arrives.
 			if (pin === app && isBrowserHost(app.path)) invoke("refresh_installed_apps").catch(() => {});
 			newPinned = [...pinnedApps, { ...pin, is_pinned: true, is_running: false, hwnd: undefined }];
-			fetchIcon(pin.path, pin.name);
+			fetchIcon(pin.path, pin.name, undefined, true);
 		}
 		setPinnedApps(newPinned);
 		await invoke("save_pinned_apps", { apps: newPinned });
