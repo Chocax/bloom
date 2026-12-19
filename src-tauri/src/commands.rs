@@ -1392,6 +1392,16 @@ pub(crate) fn shell_app_name(aumid: &str) -> Option<String> {
 /// Resolves the icon of a shell application id (Store/UWP/packaged PWA) through
 /// `shell:AppsFolder`. `SHGetFileInfoW` cannot handle these; `IShellItemImageFactory` can.
 fn icon_from_aumid(aumid: &str) -> Option<String> {
+    let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
+    if id.is_empty() {
+        return None;
+    }
+    shell_item_icon(&format!("shell:AppsFolder\\{}", id))
+}
+
+/// Renders a shell item's icon (an app id or a file path) at 256x256 through
+/// `IShellItemImageFactory`.
+fn shell_item_icon(parsing_name: &str) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::UI::Shell::{
@@ -1399,12 +1409,6 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
             SIIGBF_ICONONLY,
         };
 
-        let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
-        if id.is_empty() {
-            return None;
-        }
-
-        let parsing_name = format!("shell:AppsFolder\\{}", id);
         let wide: Vec<u16> = parsing_name
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -2028,6 +2032,12 @@ pub async fn get_app_icon(
                 if let Some(aumid) = extract_arg(&args, "shell:AppsFolder\\") {
                     icon_data = icon_from_aumid(&aumid);
                 }
+            }
+
+            // A 256 px icon stays sharp when the dock is scaled above 100%;
+            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback.
+            if icon_data.is_none() {
+                icon_data = shell_item_icon(&actual_path);
             }
 
             if icon_data.is_none() {
