@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 env:
-  PR_NUMBER: "482"
+  PR_NUMBER: "482" # #477: iconos de 256 px + zoom del webview + cache v2
 
 permissions:
   contents: read
