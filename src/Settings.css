@@ -1357,7 +1357,9 @@ input:checked + .slider:before {
 	text-transform: uppercase;
 	letter-spacing: 0.5px;
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.25));
-	width: 40px;
+	/* Grow with longer translated labels (e.g. "IZQUIERDA") instead of overlapping the chips. */
+	min-width: 40px;
+	white-space: nowrap;
 	flex-shrink: 0;
 }
 
