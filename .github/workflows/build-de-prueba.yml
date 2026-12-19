@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 env:
-  PR_NUMBER: "481"
+  PR_NUMBER: "482"
 
 permissions:
   contents: read
