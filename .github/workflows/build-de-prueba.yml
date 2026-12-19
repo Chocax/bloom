@@ -1,11 +1,12 @@
-# Compila Bloom desde un PR de little-systems/bloom para probarlo sin instalar nada.
-# Para probar otro PR: cambia PR_NUMBER y haz commit en esta rama (pruebas-build).
-# El resultado es un bloom.exe portable que se descarga desde la pestaña Actions.
+# Compila Bloom para probarlo sin instalar nada. Deja un bloom.exe portable
+# que se descarga desde la pestaña Actions.
+# - En la rama pruebas-build: compila el PR de little-systems/bloom indicado en PR_NUMBER.
+# - En ramas exp/...: compila esa misma rama de este fork (experimentos).
 name: Build de prueba de un PR
 
 on:
   push:
-    branches: [pruebas-build]
+    branches: [pruebas-build, "exp/**"]
   workflow_dispatch:
 
 env:
@@ -20,10 +21,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Descargar el codigo del PR
+        if: ${{ !startsWith(github.ref_name, 'exp/') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: little-systems/bloom
           ref: refs/pull/${{ env.PR_NUMBER }}/head
+
+      - name: Descargar la rama de experimento
+        if: ${{ startsWith(github.ref_name, 'exp/') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Mostrar el commit que se va a compilar
         run: git log -1 --oneline
@@ -49,6 +55,6 @@ jobs:
       - name: Subir el exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bloom-pr-${{ env.PR_NUMBER }}
+          name: ${{ startsWith(github.ref_name, 'exp/') && format('bloom-exp-{0}', github.run_number) || format('bloom-pr-{0}', env.PR_NUMBER) }}
           path: src-tauri/target/release/bloom.exe
           retention-days: 7
