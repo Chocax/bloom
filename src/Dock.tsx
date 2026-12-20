@@ -2734,14 +2734,10 @@ function AddAppPopup({
 		// (uninstallers, help/readme entries) out of the scan itself.
 		if (!s) {
 			const runningIds = new Set(runningSuggestions.map((a) => itemKey(a)));
-			const rest = apps
-				.filter(
-					(a) =>
-						a.path !== "start" &&
-						!pinned.some((p) => isSameApp(p, a)) &&
-						!runningIds.has(itemKey(a))
-				)
-				.slice(0, 60);
+			const rest = apps.filter(
+				(a) =>
+					a.path !== "start" && !pinned.some((p) => isSameApp(p, a)) && !runningIds.has(itemKey(a))
+			);
 			const out: { title: string | null; items: AppInfo[] }[] = [];
 			if (runningSuggestions.length > 0)
 				out.push({ title: t("dock.addApp.running"), items: runningSuggestions });
@@ -2761,7 +2757,7 @@ function AddAppPopup({
 		const byName = (x: AppInfo, y: AppInfo) => x.name.localeCompare(y.name);
 		starts.sort(byName);
 		contains.sort(byName);
-		return [{ title: null, items: [...starts, ...contains].slice(0, 50) }];
+		return [{ title: null, items: [...starts, ...contains] }];
 	}, [apps, debouncedSearch, pinned, runningSuggestions]);
 
 	// Flat selectable list; section headers are not selectable.
@@ -2844,34 +2840,86 @@ function AddAppPopup({
 		};
 	}, [onClose, containerRef, flat, selectedIndex, onAdd, pinned]);
 
-	// Fetch visible icons in parallel and commit as one batch. The old
-	// sequential 20ms-per-icon loop popped icons in one by one, which read as
-	// the list shifting after open. Row and icon boxes are fixed-size and
-	// images fade in via onLoad, so late icons never move layout.
+	const fetchedPathsRef = useRef<Set<string>>(new Set());
+	const activeRef = useRef(true);
+
 	useEffect(() => {
-		let active = true;
-		const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path]);
-		if (targets.length === 0) return;
-		Promise.all(
-			targets.map(async (app) => {
-				try {
-					const icon = await invoke<string | null>("get_app_icon", { path: app.path });
-					return [app.path, icon] as const;
-				} catch (err) {
-					console.error(err);
-					return [app.path, null] as const;
-				}
-			})
-		).then((pairs) => {
-			if (!active) return;
-			const batch: Record<string, string> = {};
-			for (const [path, icon] of pairs) if (icon) batch[path] = icon;
-			if (Object.keys(batch).length > 0) setListIcons((prev) => ({ ...prev, ...batch }));
-		});
+		activeRef.current = true;
 		return () => {
-			active = false;
+			activeRef.current = false;
+			fetchedPathsRef.current.clear();
 		};
-	}, [flat, listIcons]);
+	}, []);
+
+	// Fetch visible icons in parallel batches and commit each batch at once.
+	// Row and icon boxes are fixed-size and images fade in via onLoad, so late
+	// icons never move layout.
+	const fetchIconsForPaths = useCallback((paths: string[]) => {
+		const toFetch = paths.filter((p) => {
+			if (fetchedPathsRef.current.has(p)) return false;
+			fetchedPathsRef.current.add(p);
+			return true;
+		});
+		if (toFetch.length === 0) return;
+
+		const BATCH_SIZE = 25;
+		void (async () => {
+			for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+				if (!activeRef.current) return;
+				const chunk = toFetch.slice(i, i + BATCH_SIZE);
+				const pairs = await Promise.all(
+					chunk.map(async (path) => {
+						try {
+							const icon = await invoke<string | null>("get_app_icon", { path });
+							return [path, icon] as const;
+						} catch (err) {
+							console.error(err);
+							return [path, null] as const;
+						}
+					})
+				);
+				if (!activeRef.current) return;
+				const batch: Record<string, string> = {};
+				for (const [path, icon] of pairs) if (icon) batch[path] = icon;
+				if (Object.keys(batch).length > 0) {
+					setListIcons((prev) => ({ ...prev, ...batch }));
+				}
+			}
+		})();
+	}, []);
+
+	useEffect(() => {
+		if (loading || flat.length === 0) return;
+		// Eagerly fetch the first screenful so icons don't wait for the open animation.
+		fetchIconsForPaths(flat.slice(0, 25).map((a) => a.path));
+
+		const root = listRef.current;
+		if (!root) return;
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const visiblePaths: string[] = [];
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					const path = entry.target.getAttribute("data-app-path");
+					if (path) visiblePaths.push(path);
+					observer.unobserve(entry.target);
+				}
+				if (visiblePaths.length > 0) fetchIconsForPaths(visiblePaths);
+			},
+			{ root, rootMargin: "250px 0px" }
+		);
+
+		const rows = root.querySelectorAll<HTMLElement>("[data-app-path]");
+		for (const row of rows) {
+			const path = row.getAttribute("data-app-path");
+			if (path && !fetchedPathsRef.current.has(path)) {
+				observer.observe(row);
+			}
+		}
+
+		return () => observer.disconnect();
+	}, [flat, loading, fetchIconsForPaths]);
 
 	return (
 		<div className="add-popup-anchor" style={{ zoom: scale, bottom }}>
@@ -2935,6 +2983,7 @@ function AddAppPopup({
 										<div
 											key={`${app.path}::${app.name}`}
 											data-idx={gi}
+											data-app-path={app.path}
 											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${alreadyPinned ? " is-pinned" : ""}`}
 											onClick={() => (alreadyPinned ? onClose() : onAdd(app))}
 											onMouseEnter={() => setSelectedIndex(gi)}
