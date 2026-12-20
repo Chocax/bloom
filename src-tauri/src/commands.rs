@@ -900,6 +900,29 @@ fn launch_path(path: &str) {
     }
 }
 
+/// The current title of a top-level window, or an empty string.
+fn window_title(hwnd: isize) -> String {
+    if hwnd == 0 {
+        return String::new();
+    }
+    let mut text = [0u16; 512];
+    let len = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(HWND(hwnd as *mut _), &mut text)
+    };
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
+}
+
+/// The label for one window in the dock's hover preview: its own title, or the
+/// app name when the window has none.
+fn preview_title(window_title: &str, app_name: &str) -> String {
+    let title = window_title.trim();
+    if title.is_empty() {
+        app_name.to_string()
+    } else {
+        title.to_string()
+    }
+}
+
 #[tauri::command]
 pub async fn get_active_windows(app: AppHandle) -> Vec<AppInfo> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -941,18 +964,18 @@ pub async fn get_active_windows(app: AppHandle) -> Vec<AppInfo> {
                 path.clone()
             };
 
+            // `all_hwnds` labels each window in the hover preview, so it carries
+            // the window's own title ("Report.docx - Word"), not the app name
+            // every window of the app shares ("Microsoft Word").
+            let hwnd = app.hwnd.unwrap_or(0);
+            let title = preview_title(&window_title(hwnd), &app.name);
             if let Some(existing) = grouped.get_mut(&key) {
                 if let Some(ref mut hwnds) = existing.all_hwnds {
-                    hwnds.push((app.hwnd.unwrap_or(0), app.name.clone()));
-                } else {
-                    existing.all_hwnds = Some(vec![
-                        (existing.hwnd.unwrap_or(0), existing.name.clone()),
-                        (app.hwnd.unwrap_or(0), app.name.clone()),
-                    ]);
+                    hwnds.push((hwnd, title));
                 }
             } else {
                 let mut new_app = app.clone();
-                new_app.all_hwnds = Some(vec![(app.hwnd.unwrap_or(0), app.name.clone())]);
+                new_app.all_hwnds = Some(vec![(hwnd, title)]);
                 grouped.insert(key, new_app);
             }
         }
@@ -4711,4 +4734,23 @@ pub async fn activate_tray_icon(tray_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || crate::tray::interact(&tray_id, false))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod preview_title_tests {
+    use super::preview_title;
+
+    #[test]
+    fn uses_the_window_title() {
+        assert_eq!(
+            preview_title("Report.docx - Word", "Microsoft Word"),
+            "Report.docx - Word"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_app_name_for_untitled_windows() {
+        assert_eq!(preview_title("", "Microsoft Word"), "Microsoft Word");
+        assert_eq!(preview_title("   ", "Microsoft Word"), "Microsoft Word");
+    }
 }
