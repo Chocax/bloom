@@ -1252,8 +1252,15 @@ pub fn init_settings_cache(app: &tauri::AppHandle) {
         .map(|p| p.join("settings.json"))
     {
         if let Ok(settings) = read_settings_file(&path) {
-            if let Ok(mut cache) = cache.lock() {
-                *cache = settings;
+            let hud_changed = match cache.lock() {
+                Ok(mut cache) => {
+                    *cache = settings;
+                    crate::services::publish_hud_config(&cache)
+                }
+                Err(_) => false,
+            };
+            if hud_changed {
+                crate::services::wake_cursor_worker();
             }
         }
     }
@@ -1268,14 +1275,37 @@ pub fn init_settings_cache(app: &tauri::AppHandle) {
 pub fn replace_settings_cache(new_settings: std::collections::HashMap<String, serde_json::Value>) {
     let cache = crate::state::SETTINGS_CACHE
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    if let Ok(mut cache) = cache.lock() {
-        *cache = new_settings;
+    let hud_changed = match cache.lock() {
+        Ok(mut cache) => {
+            *cache = new_settings;
+            crate::services::publish_hud_config(&cache)
+        }
+        Err(_) => false,
+    };
+    if hud_changed {
+        crate::services::wake_cursor_worker();
     }
 }
 
 pub fn get_bloom_scale(_app: &tauri::AppHandle) -> f64 {
-    get_setting_str(_app, "bloom-scale")
-        .and_then(|s| s.parse::<f64>().ok())
+    let cache = crate::state::SETTINGS_CACHE.get();
+    let guard = cache.and_then(|cache| cache.lock().ok());
+    let value = guard
+        .as_ref()
+        .and_then(|settings| settings.get("bloom-scale"));
+    bloom_scale_from(value)
+}
+
+/// The `bloom-scale` a settings value means: a string `str::parse::<f64>`
+/// reads, as is (no trimming, no range check), and 1.0 for anything else,
+/// including a missing key or a JSON number. The overlay reads the same
+/// value with `parseBloomScale` in hudSide.ts, so its HUD layout and the
+/// mouse hook's hit-testing agree; `bloom_scale_matches_the_overlay` pins
+/// both to one table.
+pub fn bloom_scale_from(value: Option<&serde_json::Value>) -> f64 {
+    value
+        .and_then(serde_json::Value::as_str)
+        .and_then(|text| text.parse::<f64>().ok())
         .unwrap_or(1.0)
 }
 
@@ -2209,5 +2239,79 @@ mod tests {
                 (10, 20, 110, 70)
             );
         }
+    }
+
+    /// `(settings value, bloom-scale)`. The same table is in
+    /// scripts/hudSide.test.ts (`BLOOM_SCALES`) for `parseBloomScale`.
+    const BLOOM_SCALES: [(&str, f64); 39] = [
+        ("1", 1.0),
+        ("1.0", 1.0),
+        ("1.25", 1.25),
+        ("0.8", 0.8),
+        ("1.3", 1.3),
+        ("+1.25", 1.25),
+        ("01.5", 1.5),
+        ("1.", 1.0),
+        (".5", 0.5),
+        ("1e0", 1.0),
+        ("1E0", 1.0),
+        ("12.5e-1", 1.25),
+        ("1.2000000000000002", 1.2000000000000002),
+        // Whitespace, empty and non-numeric: the default.
+        (" 1.25", 1.0),
+        ("1.25 ", 1.0),
+        ("\t1.25", 1.0),
+        ("", 1.0),
+        (" ", 1.0),
+        ("abc", 1.0),
+        ("1.25abc", 1.0),
+        ("0x10", 1.0),
+        ("1,25", 1.0),
+        ("1_0", 1.0),
+        (".", 1.0),
+        ("e5", 1.0),
+        ("1e", 1.0),
+        ("--1", 1.0),
+        // Zero and negatives are read as they are.
+        ("0", 0.0),
+        ("-0", -0.0),
+        ("-1", -1.0),
+        ("-1.25", -1.25),
+        // Infinity, in any case and by overflow.
+        ("inf", f64::INFINITY),
+        ("Infinity", f64::INFINITY),
+        ("INF", f64::INFINITY),
+        ("-inf", f64::NEG_INFINITY),
+        ("1e309", f64::INFINITY),
+        ("-1e400", f64::NEG_INFINITY),
+        ("1e-400", 0.0),
+        ("1e308", 1e308),
+    ];
+
+    #[test]
+    fn bloom_scale_matches_the_overlay() {
+        use super::bloom_scale_from;
+
+        for (text, expected) in BLOOM_SCALES {
+            let scale = bloom_scale_from(Some(&serde_json::json!(text)));
+            assert_eq!(scale.to_bits(), expected.to_bits(), "{text:?}");
+        }
+        for text in ["NaN", "nan", "-nan", "+NaN"] {
+            assert!(
+                bloom_scale_from(Some(&serde_json::json!(text))).is_nan(),
+                "{text:?}"
+            );
+        }
+        // Not a string, or missing: the default.
+        for value in [
+            serde_json::json!(1.25),
+            serde_json::json!(2),
+            serde_json::json!(true),
+            serde_json::json!(null),
+            serde_json::json!(["1.25"]),
+        ] {
+            assert_eq!(bloom_scale_from(Some(&value)), 1.0, "{value}");
+        }
+        assert_eq!(bloom_scale_from(None), 1.0);
     }
 }

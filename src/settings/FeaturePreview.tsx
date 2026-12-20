@@ -88,12 +88,12 @@ function getFEATURES(): Partial<
 			{
 				id: "volume",
 				label: t("notch.music.volume"),
-				description: t("ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge")
+				description: t("ui.featurePreview.bloomSVolumeHudSlidesInFromItsScreenEdge")
 			},
 			{
 				id: "brightness",
 				label: t("notch.commandCenter.brightness"),
-				description: t("ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge")
+				description: t("ui.featurePreview.theBrightnessHudAppearsOnItsScreenEdge")
 			}
 		]
 	};
@@ -351,6 +351,15 @@ function OverlayPreview({ feature, settings }: { feature: Feature; settings: Set
 	const volume = feature === "volume";
 	const enabled = volume ? settings.volumeOverlayEnabled : settings.brightnessOverlayEnabled;
 	const edgeEnabled = volume ? settings.volumeEdgeEnabled : settings.brightnessEdgeEnabled;
+	const side = volume ? settings.volumeOverlayPosition : settings.brightnessOverlayPosition;
+	// The card on its non-default edge uses the overlay's mirrored styles.
+	const sideClass = volume
+		? side === "right"
+			? " volume-notch-wrapper--right"
+			: ""
+		: side === "left"
+			? " brightness-notch-wrapper--left"
+			: "";
 	const changeBar = (event: React.PointerEvent<HTMLDivElement>) => {
 		const rect = event.currentTarget.getBoundingClientRect();
 		setValue(
@@ -364,20 +373,15 @@ function OverlayPreview({ feature, settings }: { feature: Feature; settings: Set
 			</div>
 		);
 	return (
-		<div
-			className={
-				"settings-preview-overlay-frame " +
-				(volume ? "left" : "right") +
-				(edgeEnabled ? " edge-on" : "")
-			}
-		>
+		<div className={"settings-preview-overlay-frame " + side + (edgeEnabled ? " edge-on" : "")}>
 			<motion.div
-				className={`settings-preview-overlay ${volume ? "volume-notch-wrapper" : "brightness-notch-wrapper"}`}
-				initial={{ x: volume ? -55 : 55, opacity: 0 }}
+				key={side}
+				className={`settings-preview-overlay ${volume ? "volume-notch-wrapper" : "brightness-notch-wrapper"}${sideClass}`}
+				initial={{ x: side === "left" ? -55 : 55, opacity: 0 }}
 				animate={{ x: 0, opacity: 1 }}
 				transition={{ type: "spring", stiffness: 430, damping: 30 }}
 			>
-				<EdgeSurface edge={volume ? "left" : "right"} />
+				<EdgeSurface edge={side} />
 				<div
 					className={volume ? "volume-notch" : "brightness-notch"}
 					style={volume && mixerOpen ? { width: 102 } : undefined}
@@ -638,6 +642,8 @@ export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 			overlays: {
 				"volume-hud": "volume",
 				"brightness-hud": "brightness",
+				"volume-position": "volume",
+				"brightness-position": "brightness",
 				"volume-edge-hover": "volume",
 				"brightness-edge-hover": "brightness"
 			}

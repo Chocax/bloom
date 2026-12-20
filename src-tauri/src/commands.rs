@@ -4215,11 +4215,15 @@ pub fn setup_settings_watcher(app: AppHandle) {
                                 .collect();
 
                             *cache = new_settings.clone();
-                            (changed, removed)
+                            let hud_changed = crate::services::publish_hud_config(&cache);
+                            (changed, removed, hud_changed)
                         })
                 };
-                if let Some((changed, removed)) = changes {
+                if let Some((changed, removed, hud_changed)) = changes {
                     // Both file and cache locks are released before emitting.
+                    if hud_changed {
+                        crate::services::wake_cursor_worker();
+                    }
                     for (key, value) in &changed {
                         let _ = app.emit(
                             "settings-external-changed",
