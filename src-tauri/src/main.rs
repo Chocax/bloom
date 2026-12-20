@@ -175,6 +175,7 @@ fn main() {
             refresh_installed_apps,
             save_pinned_apps,
             load_pinned_apps,
+            refresh_pinned_apps,
             clear_icon_cache,
             set_custom_icon,
             remove_custom_icon,

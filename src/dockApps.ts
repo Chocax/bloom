@@ -14,6 +14,36 @@ export interface AppInfo {
 	icon_path?: string;
 }
 
+// Resolve names and paths against the current pins, including in-flight user edits.
+export async function refreshDockPins(
+	read: () => AppInfo[] | null,
+	resolve: (snapshot: AppInfo[]) => Promise<AppInfo[]>,
+	apply: (apps: AppInfo[]) => void
+) {
+	let snapshot = read();
+	while (snapshot) {
+		const refreshed = await resolve(snapshot);
+		const current = read();
+		if (current === snapshot) {
+			if (
+				refreshed.some(
+					(app, index) => app.path !== current[index].path || app.name !== current[index].name
+				)
+			) {
+				apply(
+					current.map((app, index) => ({
+						...app,
+						name: refreshed[index].name,
+						path: refreshed[index].path
+					}))
+				);
+			}
+			return;
+		}
+		snapshot = current;
+	}
+}
+
 export interface TrayApp {
 	name: string;
 	path: string;

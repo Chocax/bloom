@@ -7,6 +7,7 @@ import {
 	mergeTrayApps,
 	parseHiddenBackgroundPaths,
 	pinnableApp,
+	refreshDockPins,
 	selectDockTrayApps,
 	selectHiddenTrayApps,
 	trayIconLabel,
@@ -320,5 +321,52 @@ describe("matching pins to running windows by their program", () => {
 		const discord = app("Discord", String.raw`C:\Users\x\AppData\Local\Discord\app-1.0.9262\Discord.exe`, "Discord.exe");
 		const window = app("Discord - #general", String.raw`C:\Users\x\AppData\Local\Discord\app-1.0.9264\Discord.exe`, "Discord.exe");
 		expect(canMatchByProgram(discord, window)).toBe(true);
+	});
+});
+
+describe("installed-app refresh of pinned apps", () => {
+	const first = { ...windowApp, path: "first.exe", executable: "first.exe" };
+	const second = { ...windowApp, path: "second.exe", executable: "second.exe" };
+
+	test("retries after reordering pins while an old scan response is pending", async () => {
+		let current = [first, second];
+		let finishOld!: (apps: AppInfo[]) => void;
+		const oldResponse = new Promise<AppInfo[]>((resolve) => {
+			finishOld = resolve;
+		});
+		const saved: AppInfo[][] = [];
+		const pending = refreshDockPins(
+			() => current,
+			(apps) =>
+				apps[0] === first
+					? oldResponse
+					: Promise.resolve(apps.map((app) => ({ ...app, name: app.path }))),
+			(apps) => {
+				saved.push(apps);
+			}
+		);
+		current = [second, first];
+		finishOld([{ ...first, name: "outdated" }, second]);
+		await pending;
+		expect(saved).toEqual([
+			[
+				{ ...second, name: second.path },
+				{ ...first, name: first.path }
+			]
+		]);
+	});
+
+	test("applies a migrated web-app identity without losing pin metadata", async () => {
+		const saved: AppInfo[][] = [];
+		const pin = { ...first, is_pinned: true };
+		const current = [pin];
+		await refreshDockPins(
+			() => current,
+			async () => [{ ...pin, is_pinned: undefined, path: "Chrome._crx_example" }],
+			(apps) => {
+				saved.push(apps);
+			}
+		);
+		expect(saved).toEqual([[{ ...pin, path: "Chrome._crx_example" }]]);
 	});
 });
