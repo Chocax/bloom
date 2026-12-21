@@ -89,6 +89,12 @@ const START_ICON_PRESETS = [
 	{ key: "windows", src: "/windows-11.png", labelKey: "settings.dock.iconWindows" }
 ];
 
+/** A custom Start icon uploaded before, as `list_start_icons` returns it. */
+type StartIcon = { id: string; src: string };
+
+/** Whether two data URLs hold the same image, whatever MIME type each names. */
+const sameImage = (a: string, b: string) => a.slice(a.indexOf(",")) === b.slice(b.indexOf(","));
+
 const startIconTileStyle = (active: boolean): CSSProperties => ({
 	width: "48px",
 	height: "48px",
@@ -184,17 +190,44 @@ export function DockTab({
 	handleStartIconChange
 }: DockTabProps) {
 	useTranslation();
+	const [recentStartIcons, setRecentStartIcons] = useState<StartIcon[]>([]);
+	const customStartIcon = startIcon.startsWith("custom:") ? startIcon.slice("custom:".length) : "";
+
+	useEffect(() => {
+		// An icon uploaded before this list existed joins it the first time.
+		const request = customStartIcon
+			? invoke<StartIcon[]>("remember_start_icon", { dataUrl: customStartIcon })
+			: invoke<StartIcon[]>("list_start_icons");
+		request.then(setRecentStartIcons).catch(console.error);
+		// Only on open: later uploads and removals update the list themselves.
+	}, []);
 
 	const handleStartIconUpload = (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
 		if (!file) return;
 		const reader = new FileReader();
 		reader.onload = () => {
-			handleStartIconChange(`custom:${reader.result as string}`);
+			const dataUrl = reader.result as string;
+			handleStartIconChange(`custom:${dataUrl}`);
+			invoke<StartIcon[]>("remember_start_icon", { dataUrl })
+				.then(setRecentStartIcons)
+				.catch(console.error);
 		};
 		reader.readAsDataURL(file);
 		e.target.value = "";
 	};
+
+	const forgetStartIcon = (icon: StartIcon) => {
+		// The icon in use would come back on the next open, so removing it resets the button.
+		if (customStartIcon && sameImage(customStartIcon, icon.src)) handleStartIconChange("default");
+		invoke<StartIcon[]>("forget_start_icon", { id: icon.id })
+			.then(setRecentStartIcons)
+			.catch(console.error);
+	};
+
+	// The upload tile shows the icon in use only when the list doesn't (e.g. a file too large to keep).
+	const customInList = recentStartIcons.some((icon) => sameImage(customStartIcon, icon.src));
+	const showCustomOnUpload = customStartIcon !== "" && !customInList;
 
 	return (
 		<>
@@ -577,14 +610,47 @@ export function DockTab({
 										/>
 									</div>
 								))}
+								{recentStartIcons.map((icon) => (
+									<div
+										key={icon.id}
+										className="start-icon-recent"
+										onClick={() => handleStartIconChange(`custom:${icon.src}`)}
+										style={startIconTileStyle(customStartIcon !== "" && sameImage(customStartIcon, icon.src))}
+										title={t("settings.dock.startIconCustom")}
+									>
+										<img
+											src={icon.src}
+											alt={t("settings.dock.startIconCustom")}
+											style={{
+												width: "100%",
+												height: "100%",
+												objectFit: "contain",
+												borderRadius: "8px"
+											}}
+											draggable={false}
+										/>
+										<button
+											type="button"
+											className="start-icon-forget"
+											title={t("settings.dock.startIconForget")}
+											aria-label={t("settings.dock.startIconForget")}
+											onClick={(e) => {
+												e.stopPropagation();
+												forgetStartIcon(icon);
+											}}
+										>
+											<X size={10} strokeWidth={2.5} />
+										</button>
+									</div>
+								))}
 								<div
 									onClick={() => document.getElementById("start-icon-file-input")?.click()}
-									style={startIconTileStyle(startIcon.startsWith("custom:"))}
-									title={t("settings.dock.startIconCustom")}
+									style={startIconTileStyle(showCustomOnUpload)}
+									title={t("settings.dock.startIconUpload")}
 								>
-									{startIcon.startsWith("custom:") ? (
+									{showCustomOnUpload ? (
 										<img
-											src={startIcon.replace("custom:", "")}
+											src={customStartIcon}
 											alt={t("settings.dock.startIconCustom")}
 											style={{
 												width: "100%",
