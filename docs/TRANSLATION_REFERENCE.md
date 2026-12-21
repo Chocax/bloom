@@ -142,6 +142,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.dock.startIconDesc` | Choose the dock start button icon |
 | `settings.dock.startIconCustom` | Custom icon |
 | `settings.dock.startIconReset` | Reset to default |
+| `settings.dock.startIconUpload` | Upload an icon |
+| `settings.dock.startIconForget` | Remove from this list |
 | `settings.dock.iconBloom` | Bloom |
 | `settings.dock.iconColorful` | Colorful |
 | `settings.dock.iconGolden` | Golden |
