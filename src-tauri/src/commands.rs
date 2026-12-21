@@ -2156,6 +2156,20 @@ fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<S
         .map(|app| app.path.clone())
 }
 
+/// The program of an app pinned by its shell id, from the installed-apps scan.
+/// The id often doesn't name it ("com.nvidia.nvapp" starts "NVIDIA App.exe"),
+/// and without it the app's window can't be matched to its pin.
+fn executable_for_pin(pin: &AppInfo, installed: &[AppInfo]) -> Option<String> {
+    if pin.executable.is_some() || pin.path.contains(['\\', '/']) {
+        return None;
+    }
+    installed
+        .iter()
+        .find(|app| app.path.eq_ignore_ascii_case(&pin.path))?
+        .executable
+        .clone()
+}
+
 /// Apps pinned while running were saved under their executable's name
 /// ("WhatsApp.Root", "localsend_app"). Gives those their Start menu name, once
 /// the installed-apps scan has results: the dock loads its pins again when the
@@ -2177,6 +2191,9 @@ fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
         for app in &mut apps {
             if let Some(id) = web_app_id_for_pin(&app.path, &app.name, &installed) {
                 app.path = id;
+            }
+            if let Some(exe) = executable_for_pin(app, &installed) {
+                app.executable = Some(exe);
             }
         }
     }
@@ -4594,6 +4611,32 @@ mod pwa_icon_tests {
             hwnd: None,
             executable: None,
             all_hwnds: None,
+        }
+    }
+
+    #[test]
+    fn fills_in_the_program_of_apps_pinned_by_id() {
+        let app = |path: &str, executable: Option<&str>| AppInfo {
+            name: "NVIDIA App".into(),
+            path: path.into(),
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: executable.map(str::to_string),
+            all_hwnds: None,
+        };
+        let installed = [app("com.nvidia.nvapp", Some("NVIDIA App.exe"))];
+        assert_eq!(
+            executable_for_pin(&app("com.nvidia.nvapp", None), &installed).as_deref(),
+            Some("NVIDIA App.exe")
+        );
+        // A program the pin already has stays, and other apps get none.
+        for pin in [
+            app("com.nvidia.nvapp", Some("other.exe")),
+            app("com.example.other", None),
+            app("C:\\Apps\\NVIDIA App.exe", None),
+        ] {
+            assert_eq!(executable_for_pin(&pin, &installed), None);
         }
     }
 
