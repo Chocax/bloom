@@ -4,6 +4,7 @@ import {
 	isSameWebApp,
 	dockIconKey,
 	matchesPackagedExecutable,
+	matchesPinnedExecutable,
 	mergeTrayApps,
 	parseHiddenBackgroundPaths,
 	pinnableApp,
@@ -29,6 +30,45 @@ const windowApp: AppInfo = {
 	hwnd: 11,
 	all_hwnds: [[11, "Discord"]]
 };
+
+describe("apps pinned by their shell id", () => {
+	const pin = (path: string, executable?: string): AppInfo => ({
+		name: "App",
+		path,
+		executable,
+		icon: null,
+		is_running: false
+	});
+	const open = (path: string): AppInfo => ({
+		...pin(path, path.split("\\").pop()),
+		is_running: true
+	});
+
+	test.each([
+		["Google.AntigravityIDE", "C:\\Programs\\Antigravity IDE\\Antigravity IDE.exe"],
+		["cc.arduino.IDE2", "C:\\Programs\\Arduino IDE\\Arduino IDE.exe"],
+		["Docker.DockerForWindows.Settings", "C:\\Docker\\frontend\\Docker Desktop.exe"],
+		["com.nvidia.nvapp", "C:\\NVIDIA App\\CEF\\NVIDIA App.exe"]
+	])("%s matches its window by the program it starts", (id, path) => {
+		const window = open(path);
+		expect(matchesPinnedExecutable(pin(id, window.executable), window)).toBe(true);
+		expect(matchesPinnedExecutable(window, pin(id, window.executable))).toBe(true);
+	});
+
+	test("does not match another program, an unknown one or another id", () => {
+		const window = open("C:\\NVIDIA App\\CEF\\NVIDIA App.exe");
+		expect(matchesPinnedExecutable(pin("cc.arduino.IDE2", "Arduino IDE.exe"), window)).toBe(false);
+		expect(matchesPinnedExecutable(pin("com.nvidia.nvapp"), window)).toBe(false);
+		expect(
+			matchesPinnedExecutable(pin("Suite.Writer", "suite.exe"), pin("Suite.Calc", "suite.exe"))
+		).toBe(false);
+	});
+
+	test("a web app never claims its browser's windows", () => {
+		const window = open("C:\\Vivaldi\\vivaldi.exe");
+		expect(matchesPinnedExecutable(pin("Vivaldi._crx_abc", "vivaldi.exe"), window)).toBe(false);
+	});
+});
 
 describe("hidden tray icons", () => {
 	test("includes apps that have never opened a window", () => {
@@ -354,6 +394,21 @@ describe("installed-app refresh of pinned apps", () => {
 				{ ...first, name: first.path }
 			]
 		]);
+	});
+
+	test("fills in a missing program and keeps one the pin already has", async () => {
+		const saved: AppInfo[][] = [];
+		const missing = { ...first, executable: undefined };
+		const known = { ...second, executable: "known.exe" };
+		const current = [missing, known];
+		await refreshDockPins(
+			() => current,
+			async (apps) => apps.map((app) => ({ ...app, executable: "scanned.exe" })),
+			(apps) => {
+				saved.push(apps);
+			}
+		);
+		expect(saved).toEqual([[{ ...missing, executable: "scanned.exe" }, known]]);
 	});
 
 	test("applies a migrated web-app identity without losing pin metadata", async () => {
