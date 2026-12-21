@@ -104,6 +104,8 @@
 			"startIconDesc": "Choose the dock start button icon",
 			"startIconCustom": "Custom icon",
 			"startIconReset": "Reset to default",
+			"startIconUpload": "Upload an icon",
+			"startIconForget": "Remove from this list",
 			"iconBloom": "Bloom",
 			"iconColorful": "Colorful",
 			"iconGolden": "Golden",
