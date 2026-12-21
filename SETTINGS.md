@@ -109,12 +109,16 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 
 ### Overlays
 
-| Key                                | Type                 | Default  | Description                                                              |
-| ---------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------ |
-| `bloom-volume-overlay-enabled`     | `"true"` / `"false"` | `"true"` | Show Bloom volume HUD when volume changes (replaces native Windows OSD). |
-| `bloom-volume-edge-enabled`        | `"true"` / `"false"` | `"true"` | Trigger volume HUD by hovering the left screen edge.                     |
-| `bloom-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show Bloom brightness HUD when brightness changes.                       |
-| `bloom-brightness-edge-enabled`    | `"true"` / `"false"` | `"true"` | Trigger brightness HUD by hovering the right screen edge.                |
+| Key                                 | Type                 | Default   | Description                                                                       |
+| ----------------------------------- | -------------------- | --------- | --------------------------------------------------------------------------------- |
+| `bloom-volume-overlay-enabled`      | `"true"` / `"false"` | `"true"`  | Show Bloom volume HUD when volume changes (replaces native Windows OSD).          |
+| `bloom-volume-overlay-position`     | `"left"` / `"right"` | `"left"`  | Screen edge the vertical volume HUD sits on. Any other value means `"left"`.      |
+| `bloom-volume-edge-enabled`         | `"true"` / `"false"` | `"true"`  | Trigger volume HUD by hovering the screen edge it sits on.                        |
+| `bloom-brightness-overlay-enabled`  | `"true"` / `"false"` | `"true"`  | Show Bloom brightness HUD when brightness changes.                                |
+| `bloom-brightness-overlay-position` | `"left"` / `"right"` | `"right"` | Screen edge the vertical brightness HUD sits on. Any other value means `"right"`. |
+| `bloom-brightness-edge-enabled`     | `"true"` / `"false"` | `"true"`  | Trigger brightness HUD by hovering the screen edge it sits on.                    |
+
+Both HUDs stay vertical; the position only chooses the screen edge, and both can share one. Change them with **Overlays → Position**; they apply immediately. A HUD can be opened from its edge only while both its overlay and its edge hover are on, and an opened HUD stays while the pointer is on its card. When both HUDs sit on the same edge, they stack as a centred pair, volume above brightness, and hovering that edge opens every HUD that can be opened from it. If the pair doesn't fit the screen's height at the current scale, both stay centred and only one shows at a time: hovering the edge opens the volume HUD, or the brightness HUD while the volume HUD can't be opened from it, and either HUD's keys replace the other. The other edge then opens neither. Edge hover only counts at the edges of the primary monitor, not on a neighbouring monitor.
 
 ### Appearance
 

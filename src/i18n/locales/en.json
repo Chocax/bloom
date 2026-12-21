@@ -151,7 +151,13 @@
 			"brightness": "Brightness HUD",
 			"brightnessDesc": "Bloom brightness overlay",
 			"brightnessEdge": "Show on Edge Hover",
-			"brightnessEdgeDesc": "Slide in from right edge"
+			"brightnessEdgeDesc": "Slide in from right edge",
+			"position": "Position",
+			"volumePositionDesc": "Screen edge for the volume HUD",
+			"brightnessPositionDesc": "Screen edge for the brightness HUD",
+			"edgeDescLeft": "Slide in from the left edge",
+			"edgeDescRight": "Slide in from the right edge",
+			"edgeSharedDesc": "Shared with the volume HUD, which goes first if they can't stack"
 		},
 		"about": {
 			"version": "Version {{version}}",
@@ -604,6 +610,8 @@
 			"theBloomDockRisesFromTheBottomEdge": "The Bloom dock rises from the bottom edge.",
 			"bloomSVolumeHudSlidesInFromTheLeftEdge": "Bloom's volume HUD slides in from the left edge.",
 			"theBrightnessHudAppearsOnTheRightEdge": "The brightness HUD appears on the right edge.",
+			"bloomSVolumeHudSlidesInFromItsScreenEdge": "Bloom's volume HUD slides in from its screen edge.",
+			"theBrightnessHudAppearsOnItsScreenEdge": "The brightness HUD appears on its screen edge.",
 			"1mb": "1MB",
 			"musicModeIsOff": "Music mode is off",
 			"flashDrive": "Flash drive",

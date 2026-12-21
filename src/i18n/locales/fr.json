@@ -92,6 +92,8 @@
       "behaviorDesc": "Choisir comment le Dock apparaît",
       "previews": "Afficher les aperçus des apps",
       "previewsDesc": "Afficher les miniatures des fenêtres au survol",
+      "showHiddenIcons": "Afficher les icônes masquées de la zone de notification",
+      "showHiddenIconsDesc": "Ajouter un bouton au Dock ; les apps en arrière-plan non épinglées y sont déplacées",
       "iconOnly": "Icônes uniquement",
       "iconOnlyDesc": "Supprimer l’arrière-plan et les marges des icônes",
       "winNumber": "Raccourcis Win+chiffre",
@@ -185,12 +187,19 @@
     }
   },
   "dock": {
+    "tray": {
+      "title": "Afficher les icônes masquées",
+      "empty": "Aucune icône masquée",
+      "iconLabel": "{{name}}, icône de notification {{index}}"
+    },
     "menu": {
       "openNewInstance": "Ouvrir une nouvelle instance",
       "pin": "Épingler au Dock",
       "unpin": "Désépingler du Dock",
       "changeIcon": "Changer l’icône...",
       "resetIcon": "Réinitialiser l’icône",
+      "hideInBackground": "Masquer du Dock en arrière-plan",
+      "showInBackground": "Afficher dans le Dock en arrière-plan",
       "addApp": "Ajouter une app au Dock...",
       "bloomOptions": "Options de Bloom",
       "quitApp": "Quitter {{name}}"
@@ -199,6 +208,7 @@
       "openSettings": "Ouvrir les paramètres",
       "restart": "Redémarrer Bloom",
       "clearIconCache": "Vider le cache des icônes",
+      "showHiddenBackground": "Afficher les apps en arrière-plan masquées",
       "quit": "Quitter Bloom"
     },
     "addApp": {
@@ -216,7 +226,8 @@
       "imageAlt": "Aperçu {{index}}"
     },
     "toast": {
-      "setIconFailed": "Impossible de modifier l’icône"
+      "setIconFailed": "Impossible de modifier l’icône",
+      "actionFailed": "Impossible d’effectuer cette action."
     }
   },
   "notch": {
@@ -271,6 +282,23 @@
       "restartBloom": "Redémarrer Bloom",
       "volume": "Volume",
       "brightness": "Luminosité"
+    },
+    "system": {
+      "title": "Système",
+      "processor": "Processeur",
+      "memory": "Mémoire",
+      "storage": "Stockage",
+      "network": "Réseau",
+      "graphics": "Carte graphique",
+      "coreCount_one": "{{count}} cœur",
+      "coreCount_other": "{{count}} cœurs",
+      "ofTotal": "sur {{total}}",
+      "freeOfTotal": "libres sur {{total}}",
+      "download": "↓ {{value}}",
+      "upload": "↑ {{value}}",
+      "quiet": "Calme",
+      "active": "Actif",
+      "busy": "Chargé"
     }
   },
   "weather": {
@@ -308,6 +336,8 @@
   },
   "ui": {
     "app": {
+      "f": "F",
+      "c": "C",
       "previousPanel": "Panneau précédent",
       "nextPanel": "Panneau suivant",
       "openMusic": "Ouvrir la musique",
@@ -395,6 +425,7 @@
       "value1Left": "Autonomie restante : {{value1}}",
       "onBattery": "Sur batterie",
       "headphoneJack": "Prise casque",
+      "usb": "USB",
       "eachBudAndTheCase": "Chaque écouteur et le boîtier de charge"
     },
     "onboarding": {
@@ -510,6 +541,7 @@
       "close": "Fermer",
       "allWindows": "toutes les fenêtres",
       "window": "fenêtre",
+      "installedApps": "Apps installées",
       "powerOptions": "Options d’alimentation",
       "deviceManager": "Gestionnaire de périphériques",
       "networkConnections": "Connexions réseau",
@@ -528,6 +560,7 @@
     },
     "aboutTab": {
       "bloomLogo": "Logo de Bloom",
+      "sehaz": "sehaz",
       "exportFailedTryAgain": "Échec de l’exportation. Réessayez.",
       "importFailedCheckTheFileAndTryAgain": "Échec de l’importation. Vérifiez le fichier et réessayez."
     },
@@ -572,6 +605,7 @@
       "theBloomDockRisesFromTheBottomEdge": "Le Dock de Bloom monte depuis le bord inférieur.",
       "bloomSVolumeHudSlidesInFromTheLeftEdge": "L’indicateur de volume de Bloom glisse depuis le bord gauche.",
       "theBrightnessHudAppearsOnTheRightEdge": "L’indicateur de luminosité apparaît sur le bord droit.",
+      "1mb": "1 Mo",
       "musicModeIsOff": "Le mode musique est désactivé",
       "flashDrive": "Clé USB",
       "pluggedIn": "Branché",
@@ -597,15 +631,19 @@
     "generalTab": {
       "welcomeToBloom": "Bienvenue dans Bloom",
       "replaySetupAndTheQuickGuide": "Relancer la configuration et le guide rapide",
-      "openSetup": "Ouvrir la configuration"
+      "openSetup": "Ouvrir la configuration",
+      "saveBeforeSetup": "Vos paramètres doivent être enregistrés avant d’ouvrir la configuration."
     },
     "notchTab": {
+      "atLeastOnePanel": "Le Notch doit contenir au moins un panneau",
       "restOnTheTopEdgeForNotchedgedelayMsToReveal": "Laissez le curseur sur le bord supérieur pendant {{notchEdgeDelay}} ms pour l’afficher",
       "panels": "Panneaux",
       "mondayFirstCalendar": "Calendrier commençant le lundi",
       "startEachWeekOnMondayInsteadOfSunday": "Commencer chaque semaine le lundi plutôt que le dimanche",
       "commandCenter": "Centre de contrôle",
       "quickTogglesWiFiAndBluetooth": "Commandes rapides, Wi-Fi et Bluetooth",
+      "system": "Système",
+      "systemPanelDesc": "CPU, mémoire, stockage, réseau et carte graphique en direct. Les widgets système l’ouvrent.",
       "connectedDevices": "Appareils connectés",
       "batteriesAndAudioOfYourConnectedDevices": "Niveau de batterie et réglages audio de vos appareils connectés",
       "rememberLastPanel": "Mémoriser le dernier panneau",
@@ -622,7 +660,9 @@
     },
     "previewDock": {
       "dockIsOff": "Le Dock est désactivé",
-      "previewName": "Aperçu {{name}}"
+      "previewName": "Aperçu {{name}}",
+      "folders": "Dossiers",
+      "customFolder": "Dossier personnalisé"
     },
     "previewMediaPlayer": {
       "sampleTrack": "Morceau d’exemple",
@@ -694,6 +734,7 @@
     "panels": {
       "calendar": "Calendrier",
       "command-center": "Centre de contrôle",
+      "system": "Système",
       "devices": "Appareils"
     },
     "themes": {
@@ -759,7 +800,13 @@
     "error": "Erreur de session",
     "resolved": "Travail repris",
     "stopped": "Arrêté",
-    "description": "{{agent}} · {{project}} : {{status}}"
+    "description": "{{agent}} · {{project}} : {{status}}",
+    "sessions": "Sessions d’agents",
+    "showSessions_one": "Afficher 1 session d’agent",
+    "showSessions_other": "Afficher {{count}} sessions d’agents",
+    "hideSessions": "Masquer les sessions d’agents",
+    "unreadBadge_one": "{{count}} session d’agent à vérifier. Sélectionner la première session.",
+    "unreadBadge_other": "{{count}} sessions d’agents à vérifier. Sélectionner la première session."
   },
   "integrations": {
     "agents": "Agents IA",

@@ -468,6 +468,42 @@ body,
 	justify-content: center;
 }
 
+/* ─── HUDs on the other edge ────────────────────────────────────────────── */
+/* The same vertical cards, mirrored: anchored to the other edge, with their
+   corners rounded on the inner side. The volume card keeps its bar against
+   the edge and opens the mixer towards the centre of the screen. These come
+   after the rules above so they win at equal specificity. */
+
+.volume-notch-wrapper--right {
+	left: auto;
+	right: 0;
+	transform-origin: right center;
+}
+
+.volume-notch-wrapper--right .volume-notch,
+.volume-notch-wrapper--right > .edge-surface {
+	border-radius: 18px 0 0 18px;
+}
+
+.volume-notch-wrapper--right .volume-notch-content-group {
+	align-self: flex-end;
+}
+
+.volume-notch-wrapper--right .volume-mixer-panel {
+	left: auto;
+	right: 42px;
+}
+
+.brightness-notch-wrapper--left {
+	right: auto;
+	left: 0;
+	transform-origin: left center;
+}
+
+.brightness-notch-wrapper--left .brightness-notch {
+	border-radius: 0 18px 18px 0;
+}
+
 /* ─── Light Mode ────────────────────────────────────────────────────────── */
 
 .light-mode .volume-notch-bar,

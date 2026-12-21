@@ -3,7 +3,9 @@ import { listen, type Event } from "@tauri-apps/api/event";
 import { mirrorSetting } from "./settingsEvents";
 
 type SettingSetter = (value: any) => void;
-type SettingHandler = SettingSetter | { set: SettingSetter; defaultValue: unknown };
+// `raw` hands `set` the value as the backend sent it, unconverted, for a
+// setting the frontend must read exactly as Rust does.
+type SettingHandler = SettingSetter | { set: SettingSetter; defaultValue: unknown; raw?: boolean };
 
 function convertSettingValue(value: any): any {
 	if (value === "true") return true;
@@ -43,7 +45,8 @@ export function useSettingsSync(
 			if (typeof handler === "function") {
 				if (value != null) handler(convertSettingValue(value));
 			} else if (handler) {
-				handler.set(convertSettingValue(value ?? handler.defaultValue));
+				const next = value ?? handler.defaultValue;
+				handler.set(handler.raw ? next : convertSettingValue(next));
 			}
 		};
 		const unlistenSC = listen("settings-changed", onSetting);

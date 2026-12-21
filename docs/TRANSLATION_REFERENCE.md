@@ -199,6 +199,12 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `settings.overlays.brightnessDesc` | Bloom brightness overlay |
 | `settings.overlays.brightnessEdge` | Show on Edge Hover |
 | `settings.overlays.brightnessEdgeDesc` | Slide in from right edge |
+| `settings.overlays.position` | Position |
+| `settings.overlays.volumePositionDesc` | Screen edge for the volume HUD |
+| `settings.overlays.brightnessPositionDesc` | Screen edge for the brightness HUD |
+| `settings.overlays.edgeDescLeft` | Slide in from the left edge |
+| `settings.overlays.edgeDescRight` | Slide in from the right edge |
+| `settings.overlays.edgeSharedDesc` | Shared with the volume HUD, which goes first if they can't stack |
 
 ## Settings → About
 
@@ -734,6 +740,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.featurePreview.theBloomDockRisesFromTheBottomEdge` | The Bloom dock rises from the bottom edge. |
 | `ui.featurePreview.bloomSVolumeHudSlidesInFromTheLeftEdge` | Bloom's volume HUD slides in from the left edge. |
 | `ui.featurePreview.theBrightnessHudAppearsOnTheRightEdge` | The brightness HUD appears on the right edge. |
+| `ui.featurePreview.bloomSVolumeHudSlidesInFromItsScreenEdge` | Bloom's volume HUD slides in from its screen edge. |
+| `ui.featurePreview.theBrightnessHudAppearsOnItsScreenEdge` | The brightness HUD appears on its screen edge. |
 | `ui.featurePreview.1mb` | 1MB |
 | `ui.featurePreview.musicModeIsOff` | Music mode is off |
 | `ui.featurePreview.flashDrive` | Flash drive |

@@ -900,6 +900,29 @@ fn launch_path(path: &str) {
     }
 }
 
+/// The current title of a top-level window, or an empty string.
+fn window_title(hwnd: isize) -> String {
+    if hwnd == 0 {
+        return String::new();
+    }
+    let mut text = [0u16; 512];
+    let len = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(HWND(hwnd as *mut _), &mut text)
+    };
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
+}
+
+/// The label for one window in the dock's hover preview: its own title, or the
+/// app name when the window has none.
+fn preview_title(window_title: &str, app_name: &str) -> String {
+    let title = window_title.trim();
+    if title.is_empty() {
+        app_name.to_string()
+    } else {
+        title.to_string()
+    }
+}
+
 #[tauri::command]
 pub async fn get_active_windows(app: AppHandle) -> Vec<AppInfo> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -941,18 +964,18 @@ pub async fn get_active_windows(app: AppHandle) -> Vec<AppInfo> {
                 path.clone()
             };
 
+            // `all_hwnds` labels each window in the hover preview, so it carries
+            // the window's own title ("Report.docx - Word"), not the app name
+            // every window of the app shares ("Microsoft Word").
+            let hwnd = app.hwnd.unwrap_or(0);
+            let title = preview_title(&window_title(hwnd), &app.name);
             if let Some(existing) = grouped.get_mut(&key) {
                 if let Some(ref mut hwnds) = existing.all_hwnds {
-                    hwnds.push((app.hwnd.unwrap_or(0), app.name.clone()));
-                } else {
-                    existing.all_hwnds = Some(vec![
-                        (existing.hwnd.unwrap_or(0), existing.name.clone()),
-                        (app.hwnd.unwrap_or(0), app.name.clone()),
-                    ]);
+                    hwnds.push((hwnd, title));
                 }
             } else {
                 let mut new_app = app.clone();
-                new_app.all_hwnds = Some(vec![(app.hwnd.unwrap_or(0), app.name.clone())]);
+                new_app.all_hwnds = Some(vec![(hwnd, title)]);
                 grouped.insert(key, new_app);
             }
         }
@@ -2247,7 +2270,14 @@ fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
 }
 
 #[tauri::command]
-pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
+pub async fn refresh_pinned_apps(apps: Vec<AppInfo>) -> Result<Vec<AppInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || refresh_pinned_names(apps))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo> {
     let path = app
         .path()
         .app_config_dir()
@@ -2255,22 +2285,11 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
         .join("pinned_apps.json");
     if let Ok(content) = std::fs::read_to_string(&path) {
         if let Ok(apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            return tauri::async_runtime::spawn_blocking(move || {
-                let before: Vec<String> = apps.iter().map(|a| a.path.clone()).collect();
-                let apps = refresh_pinned_names(apps);
-                // A repaired pin (a web app saved as its browser) is saved
-                // right away; the dock only saves its pins when they change.
-                if apps.iter().map(|a| &a.path).ne(before.iter()) {
-                    if let (Ok(_guard), Ok(json)) =
-                        (PINNED_FILE_LOCK.lock(), serde_json::to_string(&apps))
-                    {
-                        let _ = crate::utils::atomic_write_file(&path, json.as_bytes());
-                    }
-                }
+            return if raw == Some(true) {
                 apps
-            })
-            .await
-            .unwrap_or_default();
+            } else {
+                refresh_pinned_apps(apps).await.unwrap_or_default()
+            };
         }
     }
     vec![
@@ -3436,19 +3455,19 @@ pub async fn restart_bloom(handle: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn close_window(hwnd: isize) {
+pub async fn close_window(hwnd: isize) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-        let hwnd = HWND(hwnd as *mut _);
-        let _ = PostMessageW(
-            Some(hwnd),
+        PostMessageW(
+            Some(HWND(hwnd as *mut _)),
             WM_CLOSE,
             windows::Win32::Foundation::WPARAM(0),
             windows::Win32::Foundation::LPARAM(0),
-        );
+        )
+        .map_err(|error| error.to_string())
     })
     .await
-    .unwrap_or_default();
+    .map_err(|error| error.to_string())?
 }
 
 fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::Value>) {
@@ -4316,11 +4335,15 @@ pub fn setup_settings_watcher(app: AppHandle) {
                                 .collect();
 
                             *cache = new_settings.clone();
-                            (changed, removed)
+                            let hud_changed = crate::services::publish_hud_config(&cache);
+                            (changed, removed, hud_changed)
                         })
                 };
-                if let Some((changed, removed)) = changes {
+                if let Some((changed, removed, hud_changed)) = changes {
                     // Both file and cache locks are released before emitting.
+                    if hud_changed {
+                        crate::services::wake_cursor_worker();
+                    }
                     for (key, value) in &changed {
                         let _ = app.emit(
                             "settings-external-changed",
@@ -4808,4 +4831,23 @@ pub async fn activate_tray_icon(tray_id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || crate::tray::interact(&tray_id, false))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod preview_title_tests {
+    use super::preview_title;
+
+    #[test]
+    fn uses_the_window_title() {
+        assert_eq!(
+            preview_title("Report.docx - Word", "Microsoft Word"),
+            "Report.docx - Word"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_app_name_for_untitled_windows() {
+        assert_eq!(preview_title("", "Microsoft Word"), "Microsoft Word");
+        assert_eq!(preview_title("   ", "Microsoft Word"), "Microsoft Word");
+    }
 }

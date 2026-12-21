@@ -25,6 +25,14 @@ import {
 	DEFAULT_ENABLED_FOLDERS
 } from "../dockExtras";
 import type { WidgetConfig } from "./types";
+import {
+	asHudSide,
+	BRIGHTNESS_POSITION_KEY,
+	DEFAULT_BRIGHTNESS_SIDE,
+	DEFAULT_VOLUME_SIDE,
+	VOLUME_POSITION_KEY,
+	type HudSide
+} from "../hudSide";
 
 function readBool(val: string | null): boolean {
 	return val === "true";
@@ -91,6 +99,12 @@ export function useSettings() {
 	);
 	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
 		() => localStorage.getItem("bloom-brightness-edge-enabled") !== "false"
+	);
+	const [volumeOverlayPosition, setVolumeOverlayPosition] = useState<HudSide>(() =>
+		asHudSide(localStorage.getItem(VOLUME_POSITION_KEY), DEFAULT_VOLUME_SIDE)
+	);
+	const [brightnessOverlayPosition, setBrightnessOverlayPosition] = useState<HudSide>(() =>
+		asHudSide(localStorage.getItem(BRIGHTNESS_POSITION_KEY), DEFAULT_BRIGHTNESS_SIDE)
 	);
 	const [mediaAmbienceEnabled, setMediaAmbienceEnabled] = useState(true);
 	const [mediaCompactGlowEnabled, setMediaCompactGlowEnabled] = useState(true);
@@ -266,6 +280,12 @@ export function useSettings() {
 			apply(getVal("bloom-auto-update"), setAutoUpdate, readBool);
 			apply(getVal("bloom-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
 			apply(getVal("bloom-brightness-edge-enabled"), setBrightnessEdgeEnabled, readBool);
+			apply(getVal(VOLUME_POSITION_KEY), setVolumeOverlayPosition, (v) =>
+				asHudSide(v, DEFAULT_VOLUME_SIDE)
+			);
+			apply(getVal(BRIGHTNESS_POSITION_KEY), setBrightnessOverlayPosition, (v) =>
+				asHudSide(v, DEFAULT_BRIGHTNESS_SIDE)
+			);
 			apply(getVal("bloom-dock-enabled"), setDockEnabled, readBool);
 			apply(getVal("bloom-dock-preview-enabled"), setDockPreviewEnabled, readBool);
 			setDockShowBackgroundApps(getVal("bloom-dock-show-background-apps") !== "false");
@@ -462,6 +482,14 @@ export function useSettings() {
 		"bloom-volume-edge-enabled": setVolumeEdgeEnabled,
 		"bloom-brightness-overlay-enabled": setBrightnessOverlayEnabled,
 		"bloom-brightness-edge-enabled": setBrightnessEdgeEnabled,
+		[VOLUME_POSITION_KEY]: {
+			set: (v) => setVolumeOverlayPosition(asHudSide(v, DEFAULT_VOLUME_SIDE)),
+			defaultValue: DEFAULT_VOLUME_SIDE
+		},
+		[BRIGHTNESS_POSITION_KEY]: {
+			set: (v) => setBrightnessOverlayPosition(asHudSide(v, DEFAULT_BRIGHTNESS_SIDE)),
+			defaultValue: DEFAULT_BRIGHTNESS_SIDE
+		},
 		"bloom-theme-mode": setThemeMode,
 		"bloom-theme-color": setThemeColor,
 		"bloom-theme-opacity": setThemeOpacity,
@@ -709,6 +737,16 @@ export function useSettings() {
 		const next = !brightnessEdgeEnabled;
 		setBrightnessEdgeEnabled(next);
 		saveSetting("bloom-brightness-edge-enabled", String(next));
+	};
+
+	const handleVolumeOverlayPositionChange = (position: HudSide) => {
+		setVolumeOverlayPosition(position);
+		saveSetting(VOLUME_POSITION_KEY, position);
+	};
+
+	const handleBrightnessOverlayPositionChange = (position: HudSide) => {
+		setBrightnessOverlayPosition(position);
+		saveSetting(BRIGHTNESS_POSITION_KEY, position);
 	};
 
 	const toggleAmbience = () => {
@@ -1202,6 +1240,10 @@ export function useSettings() {
 		toggleBrightnessOverlay,
 		brightnessEdgeEnabled,
 		toggleBrightnessEdge,
+		volumeOverlayPosition,
+		handleVolumeOverlayPositionChange,
+		brightnessOverlayPosition,
+		handleBrightnessOverlayPositionChange,
 
 		// Updates
 		updateStatus,

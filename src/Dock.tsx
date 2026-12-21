@@ -22,6 +22,7 @@ import {
 	mergeTrayApps,
 	parseHiddenBackgroundPaths,
 	pinnableApp,
+	refreshDockPins,
 	selectDockTrayApps,
 	selectHiddenTrayApps,
 	trayIconLabel,
@@ -184,6 +185,23 @@ const Dock = memo(function Dock() {
 	}, []);
 
 	const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
+	const pinsRef = useRef<AppInfo[] | null>(null);
+	const pinWriteRef = useRef(Promise.resolve());
+	const reorderingPins = useRef(false);
+	const refreshAfterReorder = useRef<(() => void) | null>(null);
+
+	const updatePins = (apps: AppInfo[], persist = true) => {
+		pinsRef.current = apps;
+		setPinnedApps(apps);
+		if (!persist) return;
+		// Writes go to the same file. Let older writes finish before sending newer ones.
+		pinWriteRef.current = pinWriteRef.current
+			.then(() => invoke<void>("save_pinned_apps", { apps }))
+			.catch((error: unknown) => {
+				console.error("Failed to save dock pins:", error);
+				showActionError(t("dock.toast.actionFailed"));
+			});
+	};
 	const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
 	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
@@ -236,7 +254,7 @@ const Dock = memo(function Dock() {
 	const [isMaximized, setIsMaximized] = useState(false);
 	const [previewData, setPreviewData] = useState<{
 		id: string;
-		previews: { hwnd: number; title: string; image: string }[];
+		previews: { hwnd: number; title: string; image: string | null }[];
 	} | null>(null);
 	const [isDockHovered, setIsDockHovered] = useState(false);
 	const [isEdgeHovered, setIsEdgeHovered] = useState(false);
@@ -446,6 +464,27 @@ const Dock = memo(function Dock() {
 	}, [pinnedApps, activeApps, isHidden, isExpanded, previewData, scale]);
 
 	useEffect(() => {
+		let disposed = false;
+		let refreshRequest = 0;
+		const refreshPins = () => {
+			const request = ++refreshRequest;
+			void refreshDockPins(
+				() => {
+					if (disposed || request !== refreshRequest) return null;
+					// A migrated identity changes Framer's drag keys. Apply it after the drop.
+					if (reorderingPins.current) {
+						refreshAfterReorder.current = refreshPins;
+						return null;
+					}
+					return pinsRef.current;
+				},
+				(apps) => invoke<AppInfo[]>("refresh_pinned_apps", { apps }),
+				(apps) => {
+					updatePins(apps);
+					apps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
+				}
+			).catch(console.error);
+		};
 		const init = async () => {
 			const settings: any = await invoke("load_settings").catch(() => ({}));
 			if (await reloadIfMirrorWasStale(settings)) return;
@@ -493,8 +532,13 @@ const Dock = memo(function Dock() {
 			const scaleVal = getVal("bloom-scale");
 			if (scaleVal !== null) setScale(parseFloat(scaleVal));
 
-			const pinned = await invoke<AppInfo[]>("load_pinned_apps");
-			setPinnedApps(pinned.map((a) => ({ ...a, is_pinned: true })));
+			const pinned = await invoke<AppInfo[]>("load_pinned_apps", { raw: true });
+			if (disposed || pinsRef.current) return;
+			updatePins(
+				pinned.map((a) => ({ ...a, is_pinned: true })),
+				false
+			);
+			refreshPins();
 			pinned.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 
 			// Warm the installed-apps cache in the background so the add-app
@@ -512,25 +556,8 @@ const Dock = memo(function Dock() {
 		// The installed-apps scan finishes after the first load; pins saved under
 		// their executable's name then get their Start menu name, and web apps
 		// pinned as their browser get the web app's id.
-		const unlistenInstalledApps = listen("installed-apps-updated", async () => {
-			try {
-				const refreshed = await invoke<AppInfo[]>("load_pinned_apps");
-				setPinnedApps((prev) => {
-					// The backend keeps the pins' order; anything else means they
-					// changed meanwhile, and the refresh is stale.
-					if (refreshed.length !== prev.length) return prev;
-					const next = prev.map((a, i) => ({ ...a, name: refreshed[i].name, path: refreshed[i].path }));
-					if (!next.some((a, i) => a.name !== prev[i].name || a.path !== prev[i].path)) return prev;
-					next.forEach((a, i) => {
-						if (a.path !== prev[i].path) fetchIcon(a.path, a.name, undefined, true);
-					});
-					// Pins are otherwise saved only when they change; keep the corrections.
-					queueMicrotask(() => {
-						invoke("save_pinned_apps", { apps: next }).catch(console.error);
-					});
-					return next;
-				});
-			} catch (_) {}
+		const unlistenInstalledApps = listen("installed-apps-updated", () => {
+			refreshPins();
 		});
 
 		const unlistenOverlap = listen<boolean>("dock-overlap", (event) => {
@@ -550,6 +577,7 @@ const Dock = memo(function Dock() {
 		});
 
 		return () => {
+			disposed = true;
 			unlistenOverlap.then((f) => f());
 			unlistenInstalledApps.then((f) => f());
 			unlistenEdgeHover.then((f) => f());
@@ -784,17 +812,11 @@ const Dock = memo(function Dock() {
 		e.stopPropagation();
 		try {
 			await invoke("close_window", { hwnd });
-			setPreviewData((prev) => {
-				if (!prev) return null;
-				const remaining = prev.previews.filter((p) => p.hwnd !== hwnd);
-				if (remaining.length === 0) {
-					setHoveredApp(null);
-					return null;
-				}
-				return { ...prev, previews: remaining };
-			});
+			// Windows can reject or defer WM_CLOSE. The window list removes
+			// the card only when that window disappears from the dock.
 		} catch (err) {
 			console.error("Failed to close window:", err);
+			showActionError(t("dock.toast.actionFailed"));
 		}
 	};
 
@@ -837,13 +859,13 @@ const Dock = memo(function Dock() {
 	};
 
 	const togglePin = async (app: AppInfo) => {
-		let newPinned;
+		if (!pinsRef.current || app.path === "start") return;
 		if (app.is_pinned) {
-			newPinned = pinnedApps.filter((a) => itemKey(a) !== itemKey(app));
+			updatePins(pinsRef.current.filter((a) => itemKey(a) !== itemKey(app)));
 		} else {
 			// Fuzzy guard: the same app pinned via another entry shape (running
 			// window vs installed shortcut) must never create a duplicate.
-			if (pinnedApps.some((a) => isSameApp(a, app))) return;
+			if (pinsRef.current.some((a) => isSameApp(a, app))) return;
 			// A web app's window carries the web app's id as its path. One that
 			// doesn't (an unusual browser) is its browser's process: pin the
 			// installed web app with its name instead.
@@ -852,11 +874,13 @@ const Dock = memo(function Dock() {
 			// Not in the list yet (installed a moment ago): scan again, and the
 			// pin is repaired when the new list arrives.
 			if (pin === app && isBrowserHost(app.path)) invoke("refresh_installed_apps").catch(() => {});
-			newPinned = [...pinnedApps, { ...pin, is_pinned: true, is_running: false, hwnd: undefined }];
+			if (pinsRef.current.some((a) => isSameApp(a, pin))) return;
+			updatePins([
+				...pinsRef.current,
+				{ ...pin, is_pinned: true, is_running: false, hwnd: undefined }
+			]);
 			fetchIcon(pin.path, pin.name, undefined, true);
 		}
-		setPinnedApps(newPinned);
-		await invoke("save_pinned_apps", { apps: newPinned });
 		closeMenu();
 	};
 
@@ -1484,19 +1508,25 @@ const Dock = memo(function Dock() {
 	// Items are keyed by identity, not path: web apps running in the same
 	// browser share one executable path.
 	const handleReorder = (newKeys: string[]) => {
-		const oldKeys = pinnedApps.map(itemKey);
-		if (JSON.stringify(newKeys) !== JSON.stringify(oldKeys)) {
-			const reordered = newKeys
-				.map((key) => pinnedApps.find((p) => itemKey(p) === key))
-				.filter((p): p is AppInfo => !!p);
-			setPinnedApps(reordered);
+		const apps = pinsRef.current;
+		if (!apps || newKeys.length !== apps.length) return;
+		const reordered = newKeys.map((key) => apps.find((app) => itemKey(app) === key));
+		if (
+			reordered.every((app): app is AppInfo => app !== undefined) &&
+			reordered.some((app, index) => app !== apps[index])
+		) {
+			updatePins(reordered, false);
 		}
 	};
 
 	const handleDragEnd = () => {
 		setIsDragging(false);
 		setPressedApp(null);
-		invoke("save_pinned_apps", { apps: pinnedApps }).catch(console.error);
+		if (pinsRef.current) updatePins(pinsRef.current);
+		reorderingPins.current = false;
+		const refresh = refreshAfterReorder.current;
+		refreshAfterReorder.current = null;
+		refresh?.();
 	};
 
 	useEffect(() => {
@@ -1524,10 +1554,19 @@ const Dock = memo(function Dock() {
 			return () => clearTimeout(timer);
 		}
 
+		let cancelled = false;
 		if (hoveredApp && !isDragging) {
 			const app = dockItems.find((a) => itemKey(a) === hoveredApp);
 			if (app && app.is_running && !app.is_background) {
 				const hwndsToCapture = app.all_hwnds || (app.hwnd ? [[app.hwnd, app.name]] : []);
+				setPreviewData((prev) => {
+					if (prev?.id !== itemKey(app)) return null;
+					const previews = prev.previews.filter((preview) =>
+						hwndsToCapture.some(([hwnd]) => hwnd === preview.hwnd)
+					);
+					if (previews.length === prev.previews.length) return prev;
+					return previews.length ? { ...prev, previews } : null;
+				});
 
 				previewTimerRef.current = setTimeout(async () => {
 					try {
@@ -1544,27 +1583,30 @@ const Dock = memo(function Dock() {
 										return { hwnd, title, image, lastFocused };
 									}
 								} catch {}
-								return null;
+								// No thumbnail (e.g. minimized before one was cached): keep the
+								// window so it can still be picked, and render a placeholder.
+								return { hwnd, title, image: null, lastFocused: 0 };
 							})
 						);
 
+						// Stable sort: windows without a focus time keep the backend's order.
 						const captured = results
-							.filter(
-								(r): r is { hwnd: number; title: string; image: string; lastFocused: number } =>
-									r !== null
-							)
 							.sort((a, b) => b.lastFocused - a.lastFocused)
 							.map(({ hwnd, title, image }) => ({ hwnd, title, image }));
+						const hasPreview = captured.length > 1 || captured.some((p) => p.image !== null);
 
 						const currentHovered = hoveredAppRef.current;
-						if (captured.length > 0 && currentHovered === itemKey(app)) {
+						if (cancelled) return;
+						if (hasPreview && currentHovered === itemKey(app)) {
 							setPreviewData({ id: itemKey(app), previews: captured });
 						} else if (currentHovered === itemKey(app)) {
 							setPreviewData(null);
 						}
 					} catch (e) {
-						console.error("Failed to capture thumbnails:", e);
-						setPreviewData(null);
+						if (!cancelled) {
+							console.error("Failed to capture thumbnails:", e);
+							setPreviewData(null);
+						}
 					}
 				}, 300);
 			} else {
@@ -1573,6 +1615,7 @@ const Dock = memo(function Dock() {
 		}
 
 		return () => {
+			cancelled = true;
 			if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
 		};
 	}, [hoveredApp, isDragging, dockItems]);
@@ -1822,6 +1865,7 @@ const Dock = memo(function Dock() {
 											value={itemKey(app)}
 											style={{ position: "relative" }}
 											onDragStart={() => {
+												reorderingPins.current = true;
 												setIsDragging(true);
 												setHoveredApp(null);
 												setPressedApp(null);
@@ -1878,10 +1922,19 @@ const Dock = memo(function Dock() {
 																			className="preview-item"
 																			onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
 																		>
-																			<img
-																				src={prev.image}
-																				alt={t("dock.preview.imageAlt", { index: idx })}
-																			/>
+																			{prev.image ? (
+																				<img
+																					src={prev.image}
+																					alt={t("dock.preview.imageAlt", { index: idx })}
+																				/>
+																			) : (
+																				<div className="preview-placeholder" aria-hidden="true">
+																					<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+																						<rect x="3" y="4" width="18" height="16" rx="2"></rect>
+																						<line x1="3" y1="9" x2="21" y2="9"></line>
+																					</svg>
+																				</div>
+																			)}
 																			<div className="preview-label">{prev.title || app.name}</div>
 																			<button
 																				className="preview-close-btn"
@@ -2055,10 +2108,19 @@ const Dock = memo(function Dock() {
 																	className="preview-item"
 																	onClick={(e) => { e.stopPropagation(); invoke("focus_window", { hwnd: prev.hwnd }); }}
 																>
-																	<img
-																		src={prev.image}
-																		alt={t("dock.preview.imageAlt", { index: idx })}
-																	/>
+																	{prev.image ? (
+																		<img
+																			src={prev.image}
+																			alt={t("dock.preview.imageAlt", { index: idx })}
+																		/>
+																	) : (
+																		<div className="preview-placeholder" aria-hidden="true">
+																			<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+																				<rect x="3" y="4" width="18" height="16" rx="2"></rect>
+																				<line x1="3" y1="9" x2="21" y2="9"></line>
+																			</svg>
+																		</div>
+																	)}
 																	<div className="preview-label">{prev.title || app.name}</div>
 																	<button
 																		className="preview-close-btn"
@@ -2313,9 +2375,11 @@ const Dock = memo(function Dock() {
 						</>
 					) : contextMenu.app ? (
 						<>
-							<div className="menu-item" onClick={() => togglePin(contextMenu.app!)}>
-								{contextMenu.app.is_pinned ? t("dock.menu.unpin") : t("dock.menu.pin")}
-							</div>
+							{contextMenu.app.path !== "start" && (
+								<div className="menu-item" onClick={() => togglePin(contextMenu.app!)}>
+									{contextMenu.app.is_pinned ? t("dock.menu.unpin") : t("dock.menu.pin")}
+								</div>
+							)}
 							{contextMenu.app.is_pinned && contextMenu.app.path !== "start" && (
 								<>
 									<div className="menu-divider" />
@@ -2470,8 +2534,13 @@ const Dock = memo(function Dock() {
 											const app = contextMenu.app;
 											const hwnds =
 												app?.all_hwnds?.map(([hwnd]) => hwnd) ?? (app?.hwnd ? [app.hwnd] : []);
-											await Promise.all(hwnds.map((hwnd) => invoke("close_window", { hwnd })));
 											closeMenu();
+											try {
+												await Promise.all(hwnds.map((hwnd) => invoke("close_window", { hwnd })));
+											} catch (error) {
+												console.error("Failed to close dock windows:", error);
+												showActionError(t("dock.toast.actionFailed"));
+											}
 										}}
 									>
 										{t("ui.dock.close")}{" "}
@@ -2753,14 +2822,10 @@ function AddAppPopup({
 		// (uninstallers, help/readme entries) out of the scan itself.
 		if (!s) {
 			const runningIds = new Set(runningSuggestions.map((a) => itemKey(a)));
-			const rest = apps
-				.filter(
-					(a) =>
-						a.path !== "start" &&
-						!pinned.some((p) => isSameApp(p, a)) &&
-						!runningIds.has(itemKey(a))
-				)
-				.slice(0, 60);
+			const rest = apps.filter(
+				(a) =>
+					a.path !== "start" && !pinned.some((p) => isSameApp(p, a)) && !runningIds.has(itemKey(a))
+			);
 			const out: { title: string | null; items: AppInfo[] }[] = [];
 			if (runningSuggestions.length > 0)
 				out.push({ title: t("dock.addApp.running"), items: runningSuggestions });
@@ -2780,7 +2845,7 @@ function AddAppPopup({
 		const byName = (x: AppInfo, y: AppInfo) => x.name.localeCompare(y.name);
 		starts.sort(byName);
 		contains.sort(byName);
-		return [{ title: null, items: [...starts, ...contains].slice(0, 50) }];
+		return [{ title: null, items: [...starts, ...contains] }];
 	}, [apps, debouncedSearch, pinned, runningSuggestions]);
 
 	// Flat selectable list; section headers are not selectable.
@@ -2863,34 +2928,86 @@ function AddAppPopup({
 		};
 	}, [onClose, containerRef, flat, selectedIndex, onAdd, pinned]);
 
-	// Fetch visible icons in parallel and commit as one batch. The old
-	// sequential 20ms-per-icon loop popped icons in one by one, which read as
-	// the list shifting after open. Row and icon boxes are fixed-size and
-	// images fade in via onLoad, so late icons never move layout.
+	const fetchedPathsRef = useRef<Set<string>>(new Set());
+	const activeRef = useRef(true);
+
 	useEffect(() => {
-		let active = true;
-		const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path]);
-		if (targets.length === 0) return;
-		Promise.all(
-			targets.map(async (app) => {
-				try {
-					const icon = await invoke<string | null>("get_app_icon", { path: app.path });
-					return [app.path, icon] as const;
-				} catch (err) {
-					console.error(err);
-					return [app.path, null] as const;
-				}
-			})
-		).then((pairs) => {
-			if (!active) return;
-			const batch: Record<string, string> = {};
-			for (const [path, icon] of pairs) if (icon) batch[path] = icon;
-			if (Object.keys(batch).length > 0) setListIcons((prev) => ({ ...prev, ...batch }));
-		});
+		activeRef.current = true;
 		return () => {
-			active = false;
+			activeRef.current = false;
+			fetchedPathsRef.current.clear();
 		};
-	}, [flat, listIcons]);
+	}, []);
+
+	// Fetch visible icons in parallel batches and commit each batch at once.
+	// Row and icon boxes are fixed-size and images fade in via onLoad, so late
+	// icons never move layout.
+	const fetchIconsForPaths = useCallback((paths: string[]) => {
+		const toFetch = paths.filter((p) => {
+			if (fetchedPathsRef.current.has(p)) return false;
+			fetchedPathsRef.current.add(p);
+			return true;
+		});
+		if (toFetch.length === 0) return;
+
+		const BATCH_SIZE = 25;
+		void (async () => {
+			for (let i = 0; i < toFetch.length; i += BATCH_SIZE) {
+				if (!activeRef.current) return;
+				const chunk = toFetch.slice(i, i + BATCH_SIZE);
+				const pairs = await Promise.all(
+					chunk.map(async (path) => {
+						try {
+							const icon = await invoke<string | null>("get_app_icon", { path });
+							return [path, icon] as const;
+						} catch (err) {
+							console.error(err);
+							return [path, null] as const;
+						}
+					})
+				);
+				if (!activeRef.current) return;
+				const batch: Record<string, string> = {};
+				for (const [path, icon] of pairs) if (icon) batch[path] = icon;
+				if (Object.keys(batch).length > 0) {
+					setListIcons((prev) => ({ ...prev, ...batch }));
+				}
+			}
+		})();
+	}, []);
+
+	useEffect(() => {
+		if (loading || flat.length === 0) return;
+		// Eagerly fetch the first screenful so icons don't wait for the open animation.
+		fetchIconsForPaths(flat.slice(0, 25).map((a) => a.path));
+
+		const root = listRef.current;
+		if (!root) return;
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const visiblePaths: string[] = [];
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					const path = entry.target.getAttribute("data-app-path");
+					if (path) visiblePaths.push(path);
+					observer.unobserve(entry.target);
+				}
+				if (visiblePaths.length > 0) fetchIconsForPaths(visiblePaths);
+			},
+			{ root, rootMargin: "250px 0px" }
+		);
+
+		const rows = root.querySelectorAll<HTMLElement>("[data-app-path]");
+		for (const row of rows) {
+			const path = row.getAttribute("data-app-path");
+			if (path && !fetchedPathsRef.current.has(path)) {
+				observer.observe(row);
+			}
+		}
+
+		return () => observer.disconnect();
+	}, [flat, loading, fetchIconsForPaths]);
 
 	return (
 		<div className="add-popup-anchor" style={{ zoom: scale, bottom }}>
@@ -2954,6 +3071,7 @@ function AddAppPopup({
 										<div
 											key={`${app.path}::${app.name}`}
 											data-idx={gi}
+											data-app-path={app.path}
 											className={`popup-app-row${gi === selectedIndex ? " selected" : ""}${alreadyPinned ? " is-pinned" : ""}`}
 											onClick={() => (alreadyPinned ? onClose() : onAdd(app))}
 											onMouseEnter={() => setSelectedIndex(gi)}

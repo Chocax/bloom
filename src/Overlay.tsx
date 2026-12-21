@@ -5,7 +5,8 @@ import {
 	useRef,
 	useCallback,
 	useLayoutEffect,
-	useMemo
+	useMemo,
+	useReducer
 } from "react";
 import { createRoot } from "react-dom/client";
 import { motion, AnimatePresence } from "framer-motion";
@@ -17,12 +18,43 @@ import { getVersion } from "@tauri-apps/api/app";
 import { reloadIfMirrorWasStale } from "./hooks/settingsMirror";
 import { t, initI18n, resolveLanguage, setLocale, useTranslation } from "./i18n";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { primaryMonitor } from "@tauri-apps/api/window";
 import { MixerIcon, SpeakerIcon } from "./icons";
 import "./Overlay.css";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
 import { Onboarding } from "./components/Onboarding";
-import { createRegionSender, measureElements, type RegionRect } from "./windowRegion";
+import { createRegionSender, measureElements, onPixelRatioChange } from "./windowRegion";
+import {
+	asHudSide,
+	BRIGHTNESS_POSITION_KEY,
+	DEFAULT_BRIGHTNESS_SIDE,
+	DEFAULT_VOLUME_SIDE,
+	fitHudsToLayout,
+	geometryRetryDelay,
+	hideHud,
+	hidingVolumeClosesMixer,
+	HUD_CARD_WIDTH,
+	hudDisplay,
+	hudHomeZones,
+	hudLayout,
+	HUDS,
+	hoverWanted,
+	layoutKeeps,
+	hudSlotOffsets,
+	nextGeometry,
+	NO_GEOMETRY,
+	NO_HUDS,
+	parseBloomScale,
+	sameHuds,
+	showHud,
+	showingClosesMixer,
+	VOLUME_POSITION_KEY,
+	type Hud,
+	type HudLayout,
+	type HudSide,
+	type HudVisibility
+} from "./hudSide";
 
 // ─── App Volume Mixer ───────────────────────────────────────────────────────
 
@@ -181,10 +213,6 @@ const MIXER_MAX_PANEL_WIDTH =
 	MIXER_PANEL_PADDING * 2 +
 	MIXER_MAX_COLUMNS * MIXER_COLUMN_WIDTH +
 	(MIXER_MAX_COLUMNS - 1) * MIXER_COLUMN_GAP;
-// A HUD card's size in CSS px before `bloom-scale`; the backend's edge
-// hit-testing uses the same 42x196.
-const HUD_CARD_WIDTH = 42;
-const HUD_CARD_HEIGHT = 196;
 
 // Last fetched session list, so reopening the mixer renders at the right width
 // immediately instead of growing out of the empty-state width.
@@ -195,15 +223,23 @@ function VolumeNotch({
 	isMuted,
 	onVolumeChange,
 	mixerExpanded,
-	onMixerExpandedChange
+	onMixerExpandedChange,
+	side,
+	offset
 }: {
 	volume: number;
 	isMuted: boolean;
 	onVolumeChange: (vol: number) => void;
 	mixerExpanded: boolean;
 	onMixerExpandedChange: (expanded: boolean) => void;
+	/** The screen edge the card hangs from; the mixer opens away from it. */
+	side: HudSide;
+	/** Its slot's offset from the vertical centre (`hudSlotOffsets`). */
+	offset: number;
 }) {
 	useTranslation();
+	// Horizontal motion towards the edge the card hangs from.
+	const towardEdge = side === "left" ? -1 : 1;
 	const percentage = Math.round(volume * 100);
 	const barRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
@@ -312,6 +348,12 @@ function VolumeNotch({
 		};
 	}, [mixerExpanded, reportPanelBounds]);
 
+	// Moving the HUD to the other edge or slot doesn't resize the card, so
+	// report the open card's new bounds here (a no-op while the mixer is closed).
+	useLayoutEffect(() => {
+		reportPanelBounds();
+	}, [side, offset, reportPanelBounds]);
+
 	// Slider drags fire many times per second. Coalesce into one backend call
 	// per ~60ms and always flush the final value, so releasing quickly doesn't
 	// leave the backend (and the next poll) snapped back to a stale volume.
@@ -385,8 +427,10 @@ function VolumeNotch({
 
 	return (
 		<motion.div
-			className="volume-notch-wrapper"
-			style={{ transformOrigin: "left center" }}
+			className={`volume-notch-wrapper${side === "right" ? " volume-notch-wrapper--right" : ""}`}
+			// The slot offset is a margin, so it moves the card without touching
+			// the transforms animated below.
+			style={{ transformOrigin: `${side} center`, marginTop: offset }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={
@@ -394,7 +438,7 @@ function VolumeNotch({
 					? {
 							// Retract the expanded card as one surface. Scaling X would
 							// squash the app list into the edge.
-							x: -64,
+							x: 64 * towardEdge,
 							opacity: 0,
 							filter: "blur(8px)",
 							y: "-50%",
@@ -411,7 +455,7 @@ function VolumeNotch({
 			}
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
-			<EdgeSurface edge="left" />
+			<EdgeSurface edge={side} />
 			<motion.div
 				ref={shellRef}
 				className="volume-notch"
@@ -421,9 +465,9 @@ function VolumeNotch({
 			>
 				<motion.div
 					className="volume-notch-content-group"
-					initial={{ opacity: 0, x: -10 }}
+					initial={{ opacity: 0, x: 10 * towardEdge }}
 					animate={{ opacity: 1, x: 0 }}
-					exit={{ opacity: 0, x: -5, transition: { duration: 0.15 } }}
+					exit={{ opacity: 0, x: 5 * towardEdge, transition: { duration: 0.15 } }}
 					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
 				>
 					<div
@@ -469,7 +513,7 @@ function VolumeNotch({
 							animate={{ opacity: 1 }}
 							exit={{
 								opacity: 0,
-								x: -18,
+								x: 18 * towardEdge,
 								transition: {
 									x: { duration: 0.28, ease: [0.32, 0.72, 0, 1] },
 									opacity: { duration: 0.18, delay: 0.1 }
@@ -530,11 +574,19 @@ const SunIcon = ({ brightness }: { brightness: number }) => (
 
 function BrightnessNotch({
 	brightness,
-	onBrightnessChange
+	onBrightnessChange,
+	side,
+	offset
 }: {
 	brightness: number;
 	onBrightnessChange: (val: number) => void;
+	/** The screen edge the card hangs from. */
+	side: HudSide;
+	/** Its slot's offset from the vertical centre (`hudSlotOffsets`). */
+	offset: number;
 }) {
+	// Horizontal motion towards the edge the card hangs from.
+	const towardEdge = side === "left" ? -1 : 1;
 	const barRef = useRef<HTMLDivElement>(null);
 
 	const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
@@ -559,8 +611,10 @@ function BrightnessNotch({
 
 	return (
 		<motion.div
-			className="brightness-notch-wrapper"
-			style={{ transformOrigin: "right center" }}
+			className={`brightness-notch-wrapper${side === "left" ? " brightness-notch-wrapper--left" : ""}`}
+			// The slot offset is a margin, so it moves the card without touching
+			// the transforms animated below.
+			style={{ transformOrigin: `${side} center`, marginTop: offset }}
 			initial={{ scaleX: 0, scaleY: 0.5, opacity: 0, filter: "blur(12px)", y: "-50%" }}
 			animate={{ scaleX: 1, scaleY: 1, opacity: 1, filter: "blur(0px)", y: "-50%" }}
 			exit={{
@@ -574,12 +628,12 @@ function BrightnessNotch({
 			transition={{ type: "spring", stiffness: 450, damping: 25, mass: 0.7 }}
 		>
 			<div className="brightness-notch">
-				<EdgeSurface edge="right" />
+				<EdgeSurface edge={side} />
 				<motion.div
 					className="brightness-notch-content-group"
-					initial={{ opacity: 0, x: 10 }}
+					initial={{ opacity: 0, x: 10 * towardEdge }}
 					animate={{ opacity: 1, x: 0 }}
-					exit={{ opacity: 0, x: 5, transition: { duration: 0.15 } }}
+					exit={{ opacity: 0, x: 5 * towardEdge, transition: { duration: 0.15 } }}
 					transition={{ delay: 0.05, duration: 0.2, ease: "easeOut" }}
 				>
 					<div
@@ -614,8 +668,21 @@ function OverlayApp() {
 		return initTheme();
 	}, []);
 
-	type Mode = "idle" | "volume" | "brightness" | "splash" | "updating" | "onboarding";
-	const [mode, setMode] = useState<Mode>("idle");
+	// Splash, update and onboarding each take over the overlay; "hud" is the
+	// normal screen, where the volume and brightness HUDs come and go.
+	type Screen = "hud" | "splash" | "updating" | "onboarding";
+	const [screen, setScreen] = useState<Screen>("hud");
+	// Which HUDs are on screen. Each shows and hides on its own (see
+	// `showHud`). `hudsRef` changes with the state, in `applyHuds`, so an
+	// event right behind another sees its change.
+	const [huds, setHuds] = useState<HudVisibility>(NO_HUDS);
+	const hudsRef = useRef<HudVisibility>(NO_HUDS);
+	// The HUD shown last: the one that stays if the HUDs move to opposite
+	// edges while both are on screen.
+	const lastShownHudRef = useRef<Hud>("volume");
+	// The mouse hook's edge hovers under way: started and not yet ended,
+	// whether or not they showed their HUD (see `hoverWanted`).
+	const hoveredRef = useRef<HudVisibility>(NO_HUDS);
 	const [updateStatus, setUpdateStatus] = useState<string>("checking");
 	const [updateProgress, setUpdateProgress] = useState(0);
 
@@ -626,24 +693,37 @@ function OverlayApp() {
 	const [volumeOverlayEnabled, setVolumeOverlayEnabled] = useState(
 		() => localStorage.getItem("bloom-volume-overlay-enabled") !== "false"
 	);
-	const [volumeEdgeEnabled, setVolumeEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-volume-edge-enabled") !== "false"
-	);
 
 	// Brightness state
 	const [brightness, setBrightness] = useState(50);
 	const [brightnessOverlayEnabled, setBrightnessOverlayEnabled] = useState(
 		() => localStorage.getItem("bloom-brightness-overlay-enabled") !== "false"
 	);
-	const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(
-		() => localStorage.getItem("bloom-brightness-edge-enabled") !== "false"
+	// Edge hover settings are applied by the mouse hook, which only starts a
+	// hover for a HUD that can claim its edge (see the edge hover listeners).
+
+	// The screen edge each HUD hangs from.
+	const [volumeSide, setVolumeSide] = useState<HudSide>(() =>
+		asHudSide(localStorage.getItem(VOLUME_POSITION_KEY), DEFAULT_VOLUME_SIDE)
 	);
+	const [brightnessSide, setBrightnessSide] = useState<HudSide>(() =>
+		asHudSide(localStorage.getItem(BRIGHTNESS_POSITION_KEY), DEFAULT_BRIGHTNESS_SIDE)
+	);
+	// The layout (see `hudLayout`), for the event listeners, which outlive a
+	// render; set where the layout is worked out, from the monitor geometry.
+	const layoutRef = useRef<HudLayout>("opposite");
 
 	// Shared state
+	// `bloom-scale` exactly as the mouse hook reads it (see `parseBloomScale`),
+	// so the HUDs are drawn and stacked where they are hit-tested.
 	const [scale, setScale] = useState(() =>
-		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
+		parseBloomScale(localStorage.getItem("bloom-scale") ?? undefined)
 	);
-	const timeoutRef = useRef<any>(null);
+	// Each HUD's own hide timer.
+	const hideTimersRef = useRef<Record<Hud, ReturnType<typeof setTimeout> | null>>({
+		volume: null,
+		brightness: null
+	});
 	const hideWindowTimeoutRef = useRef<any>(null);
 	const splashActiveRef = useRef(false);
 	const mixerExpandedRef = useRef(false);
@@ -651,13 +731,91 @@ function OverlayApp() {
 	const onboardingPendingRef = useRef(false);
 	const splashCompletionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+	// ── HUD Visibility ──
+	const clearHideTimer = useCallback((hud: Hud) => {
+		const timer = hideTimersRef.current[hud];
+		if (timer !== null) clearTimeout(timer);
+		hideTimersRef.current[hud] = null;
+	}, []);
+
+	const collapseMixer = useCallback(() => {
+		mixerExpandedRef.current = false;
+		setMixerExpanded(false);
+	}, []);
+
+	// The only writer of HUD visibility. A HUD that goes away drops its hide
+	// timer, so a timer left over from before can't hide it once it is back.
+	// Centred on a shared edge, a volume HUD going away closes its mixer at
+	// once, so it can't spread over the brightness HUD taking its place.
+	const applyHuds = useCallback(
+		(next: HudVisibility) => {
+			const previous = hudsRef.current;
+			if (sameHuds(previous, next)) return;
+			if (hidingVolumeClosesMixer(previous, next, layoutRef.current, mixerExpandedRef.current)) {
+				collapseMixer();
+			}
+			for (const hud of HUDS) {
+				if (previous[hud] && !next[hud]) clearHideTimer(hud);
+			}
+			hudsRef.current = next;
+			setHuds(next);
+		},
+		[clearHideTimer, collapseMixer]
+	);
+
+	const showHudNow = useCallback(
+		(hud: Hud) => {
+			// Volume back while its exit with the mixer open still runs: the
+			// exit is cancelled, so its collapse never comes. Close the mixer
+			// now, or it would pin the returning HUD with no timer to hide it.
+			if (showingClosesMixer(hudsRef.current, hud, mixerExpandedRef.current)) collapseMixer();
+			lastShownHudRef.current = hud;
+			applyHuds(showHud(hudsRef.current, hud, layoutRef.current));
+		},
+		[applyHuds, collapseMixer]
+	);
+
+	const hideHudNow = useCallback(
+		(hud: Hud) => applyHuds(hideHud(hudsRef.current, hud)),
+		[applyHuds]
+	);
+
+	// For the screens that take over the overlay.
+	const hideAllHuds = useCallback(() => {
+		for (const hud of HUDS) clearHideTimer(hud);
+		applyHuds(NO_HUDS);
+	}, [applyHuds, clearHideTimer]);
+
+	const scheduleHide = useCallback(
+		(hud: Hud, delay: number) => {
+			clearHideTimer(hud);
+			hideTimersRef.current[hud] = setTimeout(() => {
+				hideTimersRef.current[hud] = null;
+				if (!splashActiveRef.current) hideHudNow(hud);
+			}, delay);
+		},
+		[clearHideTimer, hideHudNow]
+	);
+
+	// Keep the volume HUD pinned while the mixer panel is open: it closes on
+	// mouse leave via the edge-hover timeout instead, so a timer that is
+	// already running is left alone.
+	const resetVolumeHide = useCallback(() => {
+		if (mixerExpandedRef.current) return;
+		scheduleHide("volume", 2000);
+	}, [scheduleHide]);
+
+	const resetBrightnessHide = useCallback(() => {
+		scheduleHide("brightness", 2000);
+	}, [scheduleHide]);
+
 	const beginOnboarding = useCallback(async () => {
 		if (onboardingActiveRef.current) return;
 		onboardingActiveRef.current = true;
 		splashActiveRef.current = true;
-		if (timeoutRef.current) clearTimeout(timeoutRef.current);
+		hideAllHuds();
 		if (hideWindowTimeoutRef.current) clearTimeout(hideWindowTimeoutRef.current);
-		setMode("onboarding");
+		setScreen("onboarding");
 		try {
 			await invoke("set_onboarding_active", { active: true });
 		} catch (error) {
@@ -665,9 +823,9 @@ function OverlayApp() {
 			await invoke("set_onboarding_active", { active: false }).catch(console.error);
 			onboardingActiveRef.current = false;
 			splashActiveRef.current = false;
-			setMode("idle");
+			setScreen("hud");
 		}
-	}, []);
+	}, [hideAllHuds]);
 
 	const finishOnboarding = useCallback(async () => {
 		await invoke("complete_onboarding");
@@ -676,7 +834,7 @@ function OverlayApp() {
 		} finally {
 			onboardingActiveRef.current = false;
 			splashActiveRef.current = false;
-			setMode("idle");
+			setScreen("hud");
 		}
 	}, []);
 
@@ -689,30 +847,25 @@ function OverlayApp() {
 		};
 	}, [beginOnboarding]);
 
-	const resetHideTimeout = useCallback(() => {
-		// Keep the notch pinned while the mixer panel is open; it closes on
-		// mouse leave via the edge-hover timeout instead.
-		if (mixerExpandedRef.current) return;
-		if (timeoutRef.current) clearTimeout(timeoutRef.current);
-		timeoutRef.current = setTimeout(() => {
-			if (!splashActiveRef.current) setMode("idle");
-		}, 2000);
-	}, []);
-
 	// Load scale from settings
 	useEffect(() => {
 		invoke("load_settings")
 			.then(async (settings: any) => {
 				if (await reloadIfMirrorWasStale(settings)) return;
 				setLocale(resolveLanguage(settings?.["bloom-language"] ?? null));
-				if (settings && settings["bloom-scale"] !== undefined) {
-					setScale(parseFloat(settings["bloom-scale"]));
-				}
+				// A missing or unreadable value means 1.0 to the mouse hook too.
+				if (settings) setScale(parseBloomScale(settings["bloom-scale"]));
 				if (settings && settings["bloom-brightness-overlay-enabled"] !== undefined) {
 					setBrightnessOverlayEnabled(settings["bloom-brightness-overlay-enabled"] === "true");
 				}
 				if (settings && settings["bloom-volume-overlay-enabled"] !== undefined) {
 					setVolumeOverlayEnabled(settings["bloom-volume-overlay-enabled"] === "true");
+				}
+				if (settings && settings[VOLUME_POSITION_KEY] !== undefined) {
+					setVolumeSide(asHudSide(settings[VOLUME_POSITION_KEY], DEFAULT_VOLUME_SIDE));
+				}
+				if (settings && settings[BRIGHTNESS_POSITION_KEY] !== undefined) {
+					setBrightnessSide(asHudSide(settings[BRIGHTNESS_POSITION_KEY], DEFAULT_BRIGHTNESS_SIDE));
 				}
 			})
 			.catch(console.error);
@@ -746,7 +899,8 @@ function OverlayApp() {
 			onboardingPendingRef.current = !completed;
 			if (firstRun || storedVersion === null || storedVersion !== currentVersion) {
 				splashActiveRef.current = true;
-				setMode("splash");
+				hideAllHuds();
+				setScreen("splash");
 				void invoke("set_splash_fullscreen", { fullscreen: true });
 				if (currentVersion) localStorage.setItem("bloom-app-version", currentVersion);
 				doneTimer = setTimeout(() => {
@@ -765,7 +919,7 @@ function OverlayApp() {
 			if (doneTimer) clearTimeout(doneTimer);
 			if (splashCompletionTimer.current) clearTimeout(splashCompletionTimer.current);
 		};
-	}, [beginOnboarding]);
+	}, [beginOnboarding, hideAllHuds]);
 
 	const onSplashComplete = useCallback(() => {
 		localStorage.setItem("bloom-first-run", "done");
@@ -776,7 +930,7 @@ function OverlayApp() {
 					if (onboardingPendingRef.current) {
 						onboardingPendingRef.current = false;
 						void beginOnboarding();
-					} else setMode("idle");
+					} else setScreen("hud");
 				})
 				.catch(console.error);
 		}, 300);
@@ -793,22 +947,8 @@ function OverlayApp() {
 			const { volume: newVolume, is_muted } = event.payload;
 			setVolume(newVolume);
 			setIsMuted(is_muted);
-			setMode("volume");
-			resetHideTimeout();
-		});
-
-		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
-			if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled) return;
-			if (event.payload) {
-				setMode("volume");
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-			} else {
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-				timeoutRef.current = setTimeout(
-					() => setMode("idle"),
-					mixerExpandedRef.current ? 700 : 1500
-				);
-			}
+			showHudNow("volume");
+			resetVolumeHide();
 		});
 
 		const brightPromise = listen("brightness-change", (event: any) => {
@@ -816,19 +956,8 @@ function OverlayApp() {
 			invoke("hide_native_osd");
 			const { brightness: newBrightness } = event.payload;
 			setBrightness(newBrightness);
-			setMode("brightness");
-			resetHideTimeout();
-		});
-
-		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
-			if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled) return;
-			if (event.payload) {
-				setMode("brightness");
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-			} else {
-				if (timeoutRef.current) clearTimeout(timeoutRef.current);
-				timeoutRef.current = setTimeout(() => setMode("idle"), 1500);
-			}
+			showHudNow("brightness");
+			resetBrightnessHide();
 		});
 
 		const autoUpdatePromise = listen<{ status: string; progress?: number }>(
@@ -841,11 +970,12 @@ function OverlayApp() {
 
 				if (status === "checking" || status === "downloading" || status === "installing") {
 					splashActiveRef.current = true;
-					setMode("updating");
+					hideAllHuds();
+					setScreen("updating");
 					invoke("set_splash_fullscreen", { fullscreen: true });
 				} else if (status === "done") {
 					splashActiveRef.current = false;
-					setMode("idle");
+					setScreen("hud");
 					invoke("set_splash_fullscreen", { fullscreen: false });
 				}
 			}
@@ -853,42 +983,227 @@ function OverlayApp() {
 
 		return () => {
 			volPromise.then((fn) => fn());
-			volEdgePromise.then((fn) => fn());
 			brightPromise.then((fn) => fn());
-			brightEdgePromise.then((fn) => fn());
 			autoUpdatePromise.then((fn) => fn());
 			document.removeEventListener("contextmenu", preventContext);
 		};
 	}, [
 		volumeOverlayEnabled,
-		volumeEdgeEnabled,
 		brightnessOverlayEnabled,
-		brightnessEdgeEnabled,
-		resetHideTimeout
+		showHudNow,
+		hideAllHuds,
+		resetVolumeHide,
+		resetBrightnessHide
 	]);
+
+	// ── Edge Hover ──
+	// Registered once and never again: registering is asynchronous, so
+	// listeners torn down by a settings change could miss the very hover
+	// events that change makes the mouse hook send. The hook is the authority
+	// on edge hover: it only starts a hover for a HUD whose overlay and edge
+	// hover are on and that claims its edge (both of them, stacked on a
+	// shared edge), sends each start and end once, and sends ends before
+	// starts. A start shows its HUD and holds it, unless volume goes first
+	// (`hoverWanted`); an end only times out its own HUD. Neither touches the
+	// other HUD's timer. The callbacks used here are stable (they read refs
+	// only), so this registers once.
+	useEffect(() => {
+		const onEdgeHover = (hud: Hud, hovered: boolean) => {
+			hoveredRef.current = { ...hoveredRef.current, [hud]: hovered };
+			if (splashActiveRef.current) return;
+			if (hovered) {
+				if (!hoverWanted(hoveredRef.current, layoutRef.current)[hud]) return;
+				showHudNow(hud);
+				clearHideTimer(hud);
+			} else {
+				if (!hudsRef.current[hud]) return;
+				scheduleHide(hud, hud === "volume" && mixerExpandedRef.current ? 700 : 1500);
+			}
+		};
+
+		const volEdgePromise = listen<boolean>("volume-edge-hover", (event) =>
+			onEdgeHover("volume", event.payload)
+		);
+		const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) =>
+			onEdgeHover("brightness", event.payload)
+		);
+
+		return () => {
+			volEdgePromise.then((fn) => fn());
+			brightEdgePromise.then((fn) => fn());
+		};
+	}, [showHudNow, clearHideTimer, scheduleHide]);
 
 	useSettingsSync({
 		"bloom-volume-overlay-enabled": setVolumeOverlayEnabled,
-		"bloom-volume-edge-enabled": setVolumeEdgeEnabled,
 		"bloom-brightness-overlay-enabled": setBrightnessOverlayEnabled,
-		"bloom-brightness-edge-enabled": setBrightnessEdgeEnabled,
-		"bloom-scale": setScale,
+		[VOLUME_POSITION_KEY]: {
+			set: (value) => setVolumeSide(asHudSide(value, DEFAULT_VOLUME_SIDE)),
+			defaultValue: DEFAULT_VOLUME_SIDE
+		},
+		[BRIGHTNESS_POSITION_KEY]: {
+			set: (value) => setBrightnessSide(asHudSide(value, DEFAULT_BRIGHTNESS_SIDE)),
+			defaultValue: DEFAULT_BRIGHTNESS_SIDE
+		},
+		"bloom-scale": {
+			set: (value) => setScale(parseBloomScale(value)),
+			defaultValue: null,
+			raw: true
+		},
 		"bloom-language": {
 			set: (value) => setLocale(resolveLanguage(String(value))),
 			defaultValue: "system"
 		}
 	});
 
-	// Side effects: reset overlay mode to idle when overlay is disabled
+	// Side effects: turning an overlay off hides its HUD at once, and only
+	// that HUD. Only the change to off acts, on what is on screen now
+	// (`hudsRef`): checking the setting on every visibility change could hide
+	// a HUD the mouse hook showed just before this window heard that its
+	// overlay was turned on.
+	const volumeOverlayWasEnabled = useRef(volumeOverlayEnabled);
 	useEffect(() => {
-		if (splashActiveRef.current) return;
-		if (!volumeOverlayEnabled && mode === "volume") setMode("idle");
-	}, [volumeOverlayEnabled, mode]);
+		const turnedOff = volumeOverlayWasEnabled.current && !volumeOverlayEnabled;
+		volumeOverlayWasEnabled.current = volumeOverlayEnabled;
+		if (!turnedOff || splashActiveRef.current) return;
+		if (hudsRef.current.volume) hideHudNow("volume");
+	}, [volumeOverlayEnabled, hideHudNow]);
 
+	const brightnessOverlayWasEnabled = useRef(brightnessOverlayEnabled);
 	useEffect(() => {
+		const turnedOff = brightnessOverlayWasEnabled.current && !brightnessOverlayEnabled;
+		brightnessOverlayWasEnabled.current = brightnessOverlayEnabled;
+		if (!turnedOff || splashActiveRef.current) return;
+		if (hudsRef.current.brightness) hideHudNow("brightness");
+	}, [brightnessOverlayEnabled, hideHudNow]);
+
+	const anyHudVisible = huds.volume || huds.brightness;
+
+	// ── HUD Layout ──
+	// The slots come from the inputs the mouse hook hit-tests with: the
+	// primary monitor's height in physical px and the webview's pixel ratio
+	// times `bloom-scale` (see `hudStackFits`). The hook reads the monitor
+	// live; this window can only ask for it, so its reads are numbered
+	// (`nextGeometry`) and a HUD comes on screen only once a read that is
+	// current has landed (`hudDisplay`).
+	const [geometrySync, dispatchGeometry] = useReducer(nextGeometry, NO_GEOMETRY);
+	const geometryReadRef = useRef(0);
+	const readMonitor = useCallback((showing: boolean) => {
+		const request = ++geometryReadRef.current;
+		const ratio = window.devicePixelRatio;
+		dispatchGeometry({ type: "request", request, showing });
+		primaryMonitor()
+			.then((monitor) =>
+				dispatchGeometry({ type: "reply", request, height: monitor?.size.height ?? null, ratio })
+			)
+			.catch((error) => {
+				console.error("Could not read the primary monitor", error);
+				dispatchGeometry({ type: "reply", request, height: null, ratio });
+			});
+	}, []);
+
+	// Whether the overlay window is on screen, as this window last set it.
+	const [overlayShown, setOverlayShown] = useState(false);
+	const overlayShownRef = useRef(false);
+	const markOverlayShown = useCallback((shown: boolean) => {
+		overlayShownRef.current = shown;
+		setOverlayShown(shown);
+		if (!shown) dispatchGeometry({ type: "hidden" });
+	}, []);
+
+	// The layout, from the same geometry as the slots below.
+	const geometry = geometrySync.geometry;
+	const layout = hudLayout(
+		volumeSide,
+		brightnessSide,
+		geometry?.height ?? 0,
+		(geometry?.ratio ?? 0) * scale
+	);
+	layoutRef.current = layout;
+
+	// Unless stacked, one HUD is on screen at a time: a layout change (sides,
+	// monitor or scale) that finds both up keeps one (`layoutKeeps`). What is
+	// drawn below is already fitted, so the other's card never appears for
+	// the render before this lands. Then an edge hover the old layout held
+	// back (both hovered, one at a time) shows once the new one allows it.
+	useEffect(() => {
+		const keep = layoutKeeps(lastShownHudRef.current, hoveredRef.current);
+		applyHuds(fitHudsToLayout(hudsRef.current, keep, layout));
 		if (splashActiveRef.current) return;
-		if (!brightnessOverlayEnabled && mode === "brightness") setMode("idle");
-	}, [brightnessOverlayEnabled, mode]);
+		const wanted = hoverWanted(hoveredRef.current, layout);
+		for (const hud of HUDS) {
+			if (!wanted[hud] || hudsRef.current[hud]) continue;
+			showHudNow(hud);
+			clearHideTimer(hud);
+		}
+	}, [layout, applyHuds, showHudNow, clearHideTimer]);
+
+	// Which cards are drawn: what the last render drew carries a card on
+	// screen through a refresh (see `hudDisplay`). Recomputed from itself, so
+	// a repeated render draws the same.
+	const drawnRef = useRef<HudVisibility>(NO_HUDS);
+	const display = hudDisplay(
+		geometrySync,
+		screen === "hud"
+			? fitHudsToLayout(huds, layoutKeeps(lastShownHudRef.current, hoveredRef.current), layout)
+			: NO_HUDS,
+		drawnRef.current,
+		overlayShown
+	);
+	drawnRef.current = display.draw;
+
+	// A display-scale change, or the overlay being resized onto another
+	// monitor, changes the geometry. (No read at startup: a read only brings
+	// a hidden overlay on screen if it is made as it starts showing.)
+	useEffect(() => {
+		const changed = () => readMonitor(false);
+		window.addEventListener("resize", changed);
+		const stopRatio = onPixelRatioChange(changed);
+		return () => {
+			window.removeEventListener("resize", changed);
+			stopRatio();
+		};
+	}, [readMonitor]);
+
+	// Nothing tells a hidden overlay that the primary monitor changed, so
+	// each showing reads it afresh, after moving the window onto it so the
+	// read sees its pixel ratio there too.
+	useEffect(() => {
+		if (screen !== "hud" || !anyHudVisible || overlayShownRef.current) return;
+		let current = true;
+		invoke("sync_overlay_position")
+			.catch(() => {})
+			.finally(() => {
+				if (current) readMonitor(true);
+			});
+		return () => {
+			current = false;
+		};
+	}, [screen, anyHudVisible, readMonitor]);
+
+	// A failed read is retried, backing off, only while a HUD waits for it.
+	const retryGeometry =
+		screen === "hud" &&
+		anyHudVisible &&
+		!geometrySync.fresh &&
+		!geometrySync.inFlight &&
+		geometrySync.failures > 0;
+	useEffect(() => {
+		if (!retryGeometry) return;
+		const timer = setTimeout(() => readMonitor(false), geometryRetryDelay(geometrySync.failures));
+		return () => clearTimeout(timer);
+	}, [retryGeometry, geometrySync.failures, readMonitor]);
+
+	const slotOffsets = useMemo(
+		() =>
+			hudSlotOffsets(
+				volumeSide,
+				brightnessSide,
+				geometry?.height ?? 0,
+				(geometry?.ratio ?? 0) * scale
+			),
+		[volumeSide, brightnessSide, geometry, scale]
+	);
 
 	// ── Window Visibility Management ──
 	useEffect(() => {
@@ -900,30 +1215,38 @@ function OverlayApp() {
 					hideWindowTimeoutRef.current = null;
 				}
 
-				if (mode === "idle") {
+				if (screen === "hud" && !anyHudVisible) {
 					// Wait for exit animation to finish before hiding
 					hideWindowTimeoutRef.current = setTimeout(async () => {
+						// Marked first, so a HUD that shows while the hide is
+						// under way reads the monitor afresh.
+						markOverlayShown(false);
 						await appWindow.hide();
 					}, 400);
-				} else {
+				} else if (screen !== "hud" || display.show) {
 					// Position the window first, then show
 					await invoke("sync_overlay_position");
+					markOverlayShown(true);
 					await appWindow.show();
 				}
+				// Otherwise a HUD waits for a current monitor read (see
+				// `hudDisplay`): a hidden window stays hidden, and one on
+				// screen stays as it is.
 			} catch (e) {
 				console.error("Window management error:", e);
 			}
 		};
 
 		// Don't manage window visibility during splash — Rust handles it
-		if (mode !== "splash" && !splashActiveRef.current) {
+		if (screen !== "splash" && !splashActiveRef.current) {
 			syncWindow();
 		}
 
 		return () => {
 			if (hideWindowTimeoutRef.current) clearTimeout(hideWindowTimeoutRef.current);
 		};
-	}, [mode]);
+		// `huds`: re-sync whenever a HUD shows or hides, as each mode change did.
+	}, [screen, huds, display.show, markOverlayShown]);
 
 	// ── Volume Controls ──
 	const sendVolume = useTrailingThrottle((newVol: number) => {
@@ -933,11 +1256,11 @@ function OverlayApp() {
 		(newVol: number) => {
 			setVolume(newVol);
 			setIsMuted(newVol === 0);
-			setMode("volume");
-			resetHideTimeout();
+			showHudNow("volume");
+			resetVolumeHide();
 			sendVolume(newVol);
 		},
-		[resetHideTimeout, sendVolume]
+		[showHudNow, resetVolumeHide, sendVolume]
 	);
 
 	const handleMixerExpandedChange = useCallback(
@@ -945,33 +1268,27 @@ function OverlayApp() {
 			mixerExpandedRef.current = expanded;
 			setMixerExpanded(expanded);
 			if (expanded) {
-				// Cancel a hide that was scheduled before the mixer opened (e.g.
+				// Cancel a volume hide scheduled before the mixer opened (e.g.
 				// the edge-hover timeout) so opening it can't close it mid-click.
-				if (timeoutRef.current) {
-					clearTimeout(timeoutRef.current);
-					timeoutRef.current = null;
-				}
+				// The brightness HUD keeps its own timer.
+				clearHideTimer("volume");
 			} else {
-				resetHideTimeout();
+				resetVolumeHide();
 			}
 		},
-		[resetHideTimeout]
+		[clearHideTimer, resetVolumeHide]
 	);
 
 	// Collapse the mixer only after the notch's exit animation finishes (see
-	// onExitComplete on AnimatePresence) so an open panel retracts as one
-	// surface. Splash/update modes unmount the overlay without an exit, so
-	// reset there instead; otherwise the mixer would reopen expanded.
-	const collapseMixer = useCallback(() => {
-		mixerExpandedRef.current = false;
-		setMixerExpanded(false);
-	}, []);
-
+	// onExitComplete on the volume HUD's AnimatePresence) so an open panel
+	// retracts as one surface. Splash/update/onboarding unmount the HUDs
+	// without an exit, so reset there instead; otherwise the mixer would
+	// reopen expanded.
 	useEffect(() => {
-		if ((mode === "splash" || mode === "updating" || mode === "onboarding") && mixerExpanded) {
+		if (screen !== "hud" && mixerExpanded) {
 			collapseMixer();
 		}
-	}, [mode, mixerExpanded, collapseMixer]);
+	}, [screen, mixerExpanded, collapseMixer]);
 
 	// ── Brightness Controls ──
 	const sendBrightness = useTrailingThrottle((newBrightness: number) => {
@@ -980,14 +1297,20 @@ function OverlayApp() {
 	const handleBrightnessChange = useCallback(
 		(newBrightness: number) => {
 			setBrightness(newBrightness);
-			setMode("brightness");
-			resetHideTimeout();
+			showHudNow("brightness");
+			resetBrightnessHide();
 			sendBrightness(newBrightness);
 		},
-		[resetHideTimeout, sendBrightness]
+		[showHudNow, resetBrightnessHide, sendBrightness]
 	);
 
-	const isLeft = mode === "volume";
+	// The cards are `position: fixed`, so this only keeps the container as it
+	// was: aligned to the side of the HUD on screen, volume first.
+	const isLeft = huds.volume
+		? volumeSide === "left"
+		: huds.brightness
+			? brightnessSide === "left"
+			: false;
 
 	const sendOverlayRegion = useMemo(
 		() =>
@@ -998,32 +1321,25 @@ function OverlayApp() {
 	);
 
 	// Clip the full-screen overlay to what it draws (see window_region.rs).
-	// The splashes cover the screen. Otherwise each HUD has a home zone at its
-	// edge, the full card size, so a card scaling in from the edge is never
-	// clipped; with the mixer open the left zone spans the widest mixer. The
-	// HUDs and the mixer panel are measured on top, padded for their shadows.
+	// The splashes cover the screen. Otherwise each HUD has a home zone, its
+	// full card in its slot (see `hudHomeZones`), so a card scaling in from
+	// the edge is never clipped; with the mixer open the volume HUD's zone
+	// spans the widest mixer, at the volume card's height only. The HUDs and
+	// the mixer panel are measured on top, padded for their shadows. Which
+	// parts take the mouse is the mouse hook's call (`hud::over_any_card`):
+	// the gap between stacked cards stays click-through, though its flares
+	// are drawn.
 	useEffect(() => {
 		const width = window.innerWidth;
 		const height = window.innerHeight;
-		if (mode === "onboarding") return; // Setup reports its own bounds as steps move.
-		if (mode === "splash" || mode === "updating") {
+		if (screen === "onboarding") return; // Setup reports its own bounds as steps move.
+		if (screen === "splash" || screen === "updating") {
 			sendOverlayRegion([{ x: 0, y: 0, width, height }]);
 			return;
 		}
-		const pad = 24 * scale;
-		const cardWidth = HUD_CARD_WIDTH * scale;
-		const cardHeight = HUD_CARD_HEIGHT * scale;
-		const leftWidth =
-			(mixerExpanded ? HUD_CARD_WIDTH + MIXER_MAX_PANEL_WIDTH : HUD_CARD_WIDTH) * scale;
-		const zone = (x: number, w: number): RegionRect => ({
-			x,
-			y: (height - cardHeight) / 2 - pad,
-			width: w,
-			height: cardHeight + pad * 2
-		});
+		const volumeWidth = mixerExpanded ? HUD_CARD_WIDTH + MIXER_MAX_PANEL_WIDTH : HUD_CARD_WIDTH;
 		sendOverlayRegion([
-			zone(0, leftWidth + pad),
-			zone(width - cardWidth - pad, cardWidth + pad),
+			...hudHomeZones(width, height, scale, volumeSide, brightnessSide, slotOffsets, volumeWidth),
 			...measureElements([
 				[".volume-notch-wrapper", 24],
 				[".volume-mixer-panel", 24],
@@ -1034,12 +1350,12 @@ function OverlayApp() {
 
 	return (
 		<div className="overlay-container">
-			{mode === "onboarding" && (
+			{screen === "onboarding" && (
 				<Onboarding scale={scale} onClose={finishOnboarding} onRegionChange={sendOverlayRegion} />
 			)}
 			{/* Splash Screen */}
 			<AnimatePresence>
-				{mode === "splash" && (
+				{screen === "splash" && (
 					<motion.div
 						className="splash-screen"
 						initial={{ opacity: 1 }}
@@ -1069,7 +1385,7 @@ function OverlayApp() {
 
 			{/* Auto-Update Splash */}
 			<AnimatePresence>
-				{mode === "updating" && (
+				{screen === "updating" && (
 					<motion.div
 						className="update-splash"
 						initial={{ opacity: 0 }}
@@ -1094,7 +1410,7 @@ function OverlayApp() {
 			</AnimatePresence>
 
 			{/* Volume / Brightness Overlay */}
-			{mode !== "splash" && mode !== "updating" && mode !== "onboarding" && (
+			{screen === "hud" && (
 				<div
 					style={{
 						zoom: scale,
@@ -1105,26 +1421,32 @@ function OverlayApp() {
 						width: "100%"
 					}}
 				>
+					{/* One presence per HUD, so each enters and exits on its own. */}
 					<AnimatePresence
-						mode="wait"
 						onExitComplete={() => {
 							if (mixerExpandedRef.current) collapseMixer();
 						}}
 					>
-						{mode === "volume" && (
+						{display.draw.volume && (
 							<VolumeNotch
 								volume={volume}
 								isMuted={isMuted}
 								onVolumeChange={handleVolumeChange}
 								mixerExpanded={mixerExpanded}
 								onMixerExpandedChange={handleMixerExpandedChange}
+								side={volumeSide}
+								offset={slotOffsets.volume}
 								key="volume-island"
 							/>
 						)}
-						{mode === "brightness" && (
+					</AnimatePresence>
+					<AnimatePresence>
+						{display.draw.brightness && (
 							<BrightnessNotch
 								brightness={brightness}
 								onBrightnessChange={handleBrightnessChange}
+								side={brightnessSide}
+								offset={slotOffsets.brightness}
 								key="brightness-island"
 							/>
 						)}
