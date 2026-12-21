@@ -1422,9 +1422,12 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
     shell_item_icon(&format!("shell:AppsFolder\\{}", id), false)
 }
 
-/// Width and height of the area of a 32-bit bitmap that has any opacity, or
+/// Size of a 32-bit bitmap and the box around its pixels that have any opacity,
+/// as `(width, height, [left, top, right, bottom])` with an inclusive box.
 /// `None` when the bitmap can't be read or is fully transparent.
-unsafe fn opaque_extent(hbitmap: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<(i32, i32)> {
+unsafe fn opaque_bounds(
+    hbitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+) -> Option<(i32, i32, [i32; 4])> {
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
         BI_RGB, DIB_RGB_COLORS,
@@ -1486,14 +1489,31 @@ unsafe fn opaque_extent(hbitmap: windows::Win32::Graphics::Gdi::HBITMAP) -> Opti
     if right < 0 {
         return None;
     }
-    Some((right - left + 1, bottom - top + 1))
+    Some((width, height, [left, top, right, bottom]))
+}
+
+/// The smallest standard icon size whose square, centered in a `width` x
+/// `height` bitmap, holds the whole inclusive `bounds` box. `None` when only the
+/// full bitmap does.
+fn centered_icon_size(width: i32, height: i32, bounds: [i32; 4]) -> Option<i32> {
+    let [left, top, right, bottom] = bounds;
+    [16, 20, 24, 32, 40, 48, 64, 72, 96, 128]
+        .into_iter()
+        .find(|&size| {
+            let (x, y) = ((width - size) / 2, (height - size) / 2);
+            size < width.min(height)
+                && left >= x
+                && top >= y
+                && right < x + size
+                && bottom < y + size
+        })
 }
 
 /// Renders a shell item's icon (an app id or a file path) at 256x256 through
-/// `IShellItemImageFactory`. With `require_large`, a file that only has small
-/// icons returns `None` instead: the shell draws its small icon in the middle
-/// of the 256 px canvas, which would show up as a dot in the dock.
-fn shell_item_icon(parsing_name: &str, require_large: bool) -> Option<String> {
+/// `IShellItemImageFactory`. With `trim_small`, a file whose largest icon is
+/// smaller comes back as just that icon: the shell draws it in the middle of
+/// the 256 px canvas, which would otherwise show up as a dot in the dock.
+fn shell_item_icon(parsing_name: &str, trim_small: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::UI::Shell::{
@@ -1516,12 +1536,21 @@ fn shell_item_icon(parsing_name: &str, require_large: bool) -> Option<String> {
         if hbitmap.0.is_null() {
             return None;
         }
-        if require_large && !opaque_extent(hbitmap).is_some_and(|(w, h)| w.max(h) > 128) {
-            let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
-            return None;
-        }
+        let region = if trim_small {
+            let Some((width, height, bounds)) = opaque_bounds(hbitmap) else {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
+                return None;
+            };
+            centered_icon_size(width, height, bounds)
+                .map(|size| ((width - size) / 2, (height - size) / 2, size))
+        } else {
+            None
+        };
 
-        let result = crate::utils::hbitmap_to_base64(hbitmap);
+        let result = match region {
+            Some((x, y, size)) => crate::utils::hbitmap_region_to_base64(hbitmap, x, y, size, size),
+            None => crate::utils::hbitmap_to_base64(hbitmap),
+        };
         let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
         result
     }
@@ -1917,6 +1946,42 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
     });
 }
 
+/// The icon a window shows for itself: its class icon, or the one it returns
+/// for `WM_GETICON`.
+unsafe fn window_icon(hwnd: HWND) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, GCL_HICON, HICON, ICON_BIG,
+        SMTO_ABORTIFHUNG, WM_GETICON,
+    };
+
+    let mut h_icon = HICON(GetClassLongPtrW(hwnd, GCLP_HICON) as *mut _);
+    if h_icon.is_invalid() {
+        h_icon = HICON(GetClassLongPtrW(hwnd, GCL_HICON) as *mut _);
+    }
+
+    if h_icon.is_invalid() {
+        let mut res = 0usize;
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_GETICON,
+            windows::Win32::Foundation::WPARAM(ICON_BIG as usize),
+            windows::Win32::Foundation::LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            250,
+            Some(&mut res),
+        );
+        if res != 0 {
+            h_icon = HICON(res as *mut _);
+        }
+    }
+
+    if h_icon.is_invalid() {
+        None
+    } else {
+        icon_to_base64(h_icon)
+    }
+}
+
 #[tauri::command]
 pub async fn get_app_icon(
     app: AppHandle,
@@ -2035,10 +2100,6 @@ pub async fn get_app_icon(
             use windows::Win32::System::Com::{
                 CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
             };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, SMTO_ABORTIFHUNG,
-                WM_GETICON,
-            };
 
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
@@ -2052,40 +2113,12 @@ pub async fn get_app_icon(
                 }
             }
 
-            let h_hwnd = HWND(h as *mut _);
-
-            let mut h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                h_hwnd, GCLP_HICON,
-            )
-                as *mut _);
-            if h_icon.is_invalid() {
-                h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                    h_hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::GCL_HICON,
-                )
-                    as *mut _);
-            }
-
-            if h_icon.is_invalid() {
-                let mut res = 0usize;
-                let _ = SendMessageTimeoutW(
-                    h_hwnd,
-                    WM_GETICON,
-                    windows::Win32::Foundation::WPARAM(ICON_BIG as usize),
-                    windows::Win32::Foundation::LPARAM(0),
-                    SMTO_ABORTIFHUNG,
-                    250,
-                    Some(&mut res),
-                );
-                if res != 0 {
-                    h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _);
-                }
-            }
-
-            let res = if !h_icon.is_invalid() {
-                icon_to_base64(h_icon)
-            } else {
+            // The window icon is usually 32 px, so dock requests try the 256 px
+            // file icon first and use this one as a fallback in Strategy 4.
+            let res = if large {
                 None
+            } else {
+                window_icon(HWND(h as *mut _))
             };
 
             CoUninitialize();
@@ -2148,10 +2181,20 @@ pub async fn get_app_icon(
             }
 
             // A 256 px icon stays sharp when the dock is scaled above 100%;
-            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback,
-            // also for exes that have no icon larger than that.
+            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback.
             if large && icon_data.is_none() {
                 icon_data = shell_item_icon(&actual_path, true);
+            }
+
+            // Without a file icon of its own, a running app keeps its window icon,
+            // as outside the dock. It belongs to that window, so it isn't cached
+            // under the path's 256 px key.
+            let mut cache_result = true;
+            if large && icon_data.is_none() {
+                if let Some(h) = hwnd {
+                    icon_data = window_icon(HWND(h as *mut _));
+                    cache_result = icon_data.is_none();
+                }
             }
 
             if icon_data.is_none() {
@@ -2175,8 +2218,10 @@ pub async fn get_app_icon(
             }
 
             if let Some(ref base64) = icon_data {
-                if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
-                    lock.insert(ck_clone, base64.clone());
+                if cache_result {
+                    if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
+                        lock.insert(ck_clone, base64.clone());
+                    }
                 }
             }
             icon_data
@@ -4362,6 +4407,31 @@ pub fn setup_settings_watcher(app: AppHandle) {
             let _ = CloseHandle(dir_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod centered_icon_size_tests {
+    use super::centered_icon_size;
+
+    #[test]
+    fn keeps_a_full_size_icon_whole() {
+        assert_eq!(centered_icon_size(256, 256, [8, 8, 247, 247]), None);
+        assert_eq!(centered_icon_size(256, 256, [0, 0, 255, 255]), None);
+    }
+
+    #[test]
+    fn finds_a_small_icon_drawn_in_the_middle() {
+        // A 32 px icon centered on 256 px starts at 112.
+        assert_eq!(centered_icon_size(256, 256, [112, 112, 143, 143]), Some(32));
+        // Its own transparent margin doesn't change the square.
+        assert_eq!(centered_icon_size(256, 256, [115, 113, 140, 142]), Some(32));
+        assert_eq!(centered_icon_size(256, 256, [64, 64, 191, 191]), Some(128));
+    }
+
+    #[test]
+    fn uses_the_next_size_when_the_box_is_off_center() {
+        assert_eq!(centered_icon_size(256, 256, [111, 112, 143, 143]), Some(40));
+    }
 }
 
 #[cfg(test)]
