@@ -19,6 +19,9 @@ pub static TRAY_INTERACTION_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// down, Tauri's window table is mutably borrowed; a window call arriving then
 /// (from the mouse hook or a background loop) panics with "RefCell already
 /// mutably borrowed", so those callers stand down once this is set.
+/// Windows has asked to end the session (sign-out, restart, shutdown). The
+/// taskbar must not be hidden again meanwhile; cleared if it is cancelled.
+pub static SESSION_ENDING: AtomicBool = AtomicBool::new(false);
 pub static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 pub static DOCK_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
