@@ -2358,7 +2358,7 @@ pub async fn remove_custom_icon(
 }
 
 /// How many uploaded Start icons the picker keeps offering.
-const START_ICON_HISTORY_LIMIT: usize = 5;
+const START_ICON_HISTORY_LIMIT: usize = 10;
 /// Uploads larger than this are used as the Start icon but not kept.
 const START_ICON_MAX_BYTES: usize = 2 * 1024 * 1024;
 const START_ICON_TYPES: [(&str, &str); 6] = [
