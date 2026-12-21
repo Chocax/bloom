@@ -2357,6 +2357,153 @@ pub async fn remove_custom_icon(
     Ok(())
 }
 
+/// How many uploaded Start icons the picker keeps offering.
+const START_ICON_HISTORY_LIMIT: usize = 5;
+/// Uploads larger than this are used as the Start icon but not kept.
+const START_ICON_MAX_BYTES: usize = 2 * 1024 * 1024;
+const START_ICON_TYPES: [(&str, &str); 6] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("bmp", "image/bmp"),
+    ("ico", "image/x-icon"),
+    ("ico", "image/vnd.microsoft.icon"),
+    ("svg", "image/svg+xml"),
+];
+
+/// A custom Start icon the user uploaded before. `src` is a data URL.
+#[derive(serde::Serialize)]
+pub struct StartIcon {
+    id: String,
+    src: String,
+}
+
+fn start_icons_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("start_icons");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// File names are a hash of the image, so uploading the same file again
+/// reuses its entry. FNV-1a keeps the names stable across Rust versions.
+fn start_icon_id(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn is_start_icon_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The saved Start icons, oldest first.
+fn read_start_icons(dir: &std::path::Path) -> Vec<(std::time::SystemTime, std::path::PathBuf)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let id = path.file_stem()?.to_str()?;
+            let ext = path.extension()?.to_str()?;
+            if !is_start_icon_id(id) || !START_ICON_TYPES.iter().any(|(e, _)| *e == ext) {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    files.sort_by_key(|(modified, _)| *modified);
+    files
+}
+
+fn list_start_icons_in(dir: &std::path::Path) -> Vec<StartIcon> {
+    use base64::Engine;
+
+    read_start_icons(dir)
+        .into_iter()
+        .rev()
+        .take(START_ICON_HISTORY_LIMIT)
+        .filter_map(|(_, path)| {
+            let id = path.file_stem()?.to_str()?.to_string();
+            let ext = path.extension()?.to_str()?;
+            let mime = START_ICON_TYPES.iter().find(|(e, _)| *e == ext)?.1;
+            let bytes = std::fs::read(&path).ok()?;
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Some(StartIcon {
+                id,
+                src: format!("data:{mime};base64,{data}"),
+            })
+        })
+        .collect()
+}
+
+/// The custom Start icons uploaded before, newest first.
+#[tauri::command]
+pub fn list_start_icons(app: AppHandle) -> Result<Vec<StartIcon>, String> {
+    Ok(list_start_icons_in(&start_icons_dir(&app)?))
+}
+
+/// Keeps an uploaded Start icon (a data URL) so the picker can offer it again,
+/// dropping the oldest ones past the history limit. Returns the new list.
+#[tauri::command]
+pub fn remember_start_icon(app: AppHandle, data_url: String) -> Result<Vec<StartIcon>, String> {
+    use base64::Engine;
+
+    let (header, data) = data_url
+        .strip_prefix("data:")
+        .and_then(|rest| rest.split_once(','))
+        .ok_or("Invalid data URL")?;
+    let mime = header
+        .strip_suffix(";base64")
+        .ok_or("Only base64 data URLs are supported")?;
+    let ext = START_ICON_TYPES
+        .iter()
+        .find(|(_, m)| m.eq_ignore_ascii_case(mime))
+        .ok_or("Unsupported image type")?
+        .0;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("Invalid base64: {e}"))?;
+    if bytes.is_empty() || bytes.len() > START_ICON_MAX_BYTES {
+        return Err("Image is empty or too large".into());
+    }
+
+    let dir = start_icons_dir(&app)?;
+    let file = dir.join(format!("{}.{ext}", start_icon_id(&bytes)));
+    if !file.exists() {
+        crate::utils::atomic_write_file(&file, &bytes)?;
+    }
+
+    let files = read_start_icons(&dir);
+    let extra = files.len().saturating_sub(START_ICON_HISTORY_LIMIT);
+    for (_, old) in files.into_iter().take(extra) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(list_start_icons_in(&dir))
+}
+
+/// Removes an uploaded Start icon from the picker. Returns the new list.
+#[tauri::command]
+pub fn forget_start_icon(app: AppHandle, id: String) -> Result<Vec<StartIcon>, String> {
+    if !is_start_icon_id(&id) {
+        return Err("Invalid icon id".into());
+    }
+    let dir = start_icons_dir(&app)?;
+    for (_, path) in read_start_icons(&dir) {
+        if path.file_stem().and_then(|stem| stem.to_str()) == Some(id.as_str()) {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(list_start_icons_in(&dir))
+}
+
 #[tauri::command]
 pub async fn get_custom_icons(app: AppHandle) -> Result<HashMap<String, String>, String> {
     let icons_dir = get_custom_icons_dir(&app)?;
@@ -4261,6 +4408,25 @@ pub fn setup_settings_watcher(app: AppHandle) {
             let _ = CloseHandle(dir_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod start_icon_tests {
+    use super::{is_start_icon_id, start_icon_id};
+
+    #[test]
+    fn ids_are_stable_hex_names() {
+        assert_eq!(start_icon_id(b""), "cbf29ce484222325");
+        assert_eq!(start_icon_id(b"a"), "af63dc4c8601ec8c");
+        assert!(is_start_icon_id(&start_icon_id(b"icon")));
+    }
+
+    #[test]
+    fn rejects_ids_that_are_not_file_hashes() {
+        assert!(!is_start_icon_id("../settings.json"));
+        assert!(!is_start_icon_id("cbf29ce48422232"));
+        assert!(!is_start_icon_id("cbf29ce484222325.png"));
+    }
 }
 
 #[cfg(test)]
