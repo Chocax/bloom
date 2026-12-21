@@ -24,6 +24,15 @@ import "./Settings.css";
 
 const appWindow = getCurrentWebviewWindow();
 
+// Without this, a file dropped outside a drop target would open in the window.
+for (const type of ["dragover", "drop"] as const) {
+	window.addEventListener(type, (e) => {
+		if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files")) return;
+		e.preventDefault();
+		e.dataTransfer.dropEffect = "none";
+	});
+}
+
 const TABS: { id: SettingsTab; icon: typeof Settings }[] = [
 	{ id: "general", icon: Settings },
 	{ id: "appearance", icon: Palette },
