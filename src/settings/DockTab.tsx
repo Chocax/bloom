@@ -1,5 +1,5 @@
 import { t, useTranslation } from "../i18n";
-import { useEffect, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useEffect, useState, type ChangeEvent, type CSSProperties, type DragEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
 	Monitor,
@@ -91,6 +91,11 @@ const START_ICON_PRESETS = [
 
 /** A custom Start icon uploaded before, as `list_start_icons` returns it. */
 type StartIcon = { id: string; src: string };
+
+const START_ICON_EXTENSIONS = [".png", ".ico", ".jpg", ".jpeg", ".svg", ".bmp"];
+
+const isStartIconFile = (file: File) =>
+	START_ICON_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext));
 
 /** Whether two data URLs hold the same image, whatever MIME type each names. */
 const sameImage = (a: string, b: string) => a.slice(a.indexOf(",")) === b.slice(b.indexOf(","));
@@ -191,6 +196,7 @@ export function DockTab({
 }: DockTabProps) {
 	useTranslation();
 	const [recentStartIcons, setRecentStartIcons] = useState<StartIcon[]>([]);
+	const [startIconDragOver, setStartIconDragOver] = useState(false);
 	const customStartIcon = startIcon.startsWith("custom:") ? startIcon.slice("custom:".length) : "";
 
 	useEffect(() => {
@@ -202,9 +208,7 @@ export function DockTab({
 		// Only on open: later uploads and removals update the list themselves.
 	}, []);
 
-	const handleStartIconUpload = (e: ChangeEvent<HTMLInputElement>) => {
-		const file = e.target.files?.[0];
-		if (!file) return;
+	const uploadStartIcon = (file: File) => {
 		const reader = new FileReader();
 		reader.onload = () => {
 			const dataUrl = reader.result as string;
@@ -214,7 +218,31 @@ export function DockTab({
 				.catch(console.error);
 		};
 		reader.readAsDataURL(file);
+	};
+
+	const handleStartIconUpload = (e: ChangeEvent<HTMLInputElement>) => {
+		const file = e.target.files?.[0];
+		if (file) uploadStartIcon(file);
 		e.target.value = "";
+	};
+
+	const handleStartIconDragOver = (e: DragEvent<HTMLDivElement>) => {
+		if (!e.dataTransfer.types.includes("Files")) return;
+		e.preventDefault();
+		e.dataTransfer.dropEffect = "copy";
+		setStartIconDragOver(true);
+	};
+
+	const handleStartIconDragLeave = (e: DragEvent<HTMLDivElement>) => {
+		// Moving between the row's own children also fires dragleave.
+		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setStartIconDragOver(false);
+	};
+
+	const handleStartIconDrop = (e: DragEvent<HTMLDivElement>) => {
+		e.preventDefault();
+		setStartIconDragOver(false);
+		const file = Array.from(e.dataTransfer.files).find(isStartIconFile);
+		if (file) uploadStartIcon(file);
 	};
 
 	const forgetStartIcon = (icon: StartIcon) => {
@@ -577,6 +605,9 @@ export function DockTab({
 							data-preview-id="start-menu-icon"
 							className="setting-item"
 							style={{ flexDirection: "column", alignItems: "flex-start", gap: "10px" }}
+							onDragOver={handleStartIconDragOver}
+							onDragLeave={handleStartIconDragLeave}
+							onDrop={handleStartIconDrop}
 						>
 							<div style={{ display: "flex", alignItems: "center", width: "100%" }}>
 								<div className="setting-icon-bg">
@@ -645,7 +676,7 @@ export function DockTab({
 								))}
 								<div
 									onClick={() => document.getElementById("start-icon-file-input")?.click()}
-									style={startIconTileStyle(showCustomOnUpload)}
+									style={startIconTileStyle(showCustomOnUpload || startIconDragOver)}
 									title={t("settings.dock.startIconUpload")}
 								>
 									{showCustomOnUpload ? (
@@ -677,7 +708,7 @@ export function DockTab({
 							<input
 								id="start-icon-file-input"
 								type="file"
-								accept=".png,.ico,.jpg,.jpeg,.svg,.bmp"
+								accept={START_ICON_EXTENSIONS.join(",")}
 								style={{ display: "none" }}
 								onChange={handleStartIconUpload}
 							/>
