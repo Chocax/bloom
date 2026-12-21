@@ -6,6 +6,7 @@ mod bluetooth;
 mod buds;
 mod commands;
 mod diagnostics;
+mod dock_drop;
 mod dock_extras;
 mod i18n;
 mod jack;
@@ -16,6 +17,7 @@ mod shelf;
 mod shelf_preview;
 mod state;
 mod system;
+mod taskbar_pins;
 mod tray;
 mod types;
 mod updater;
@@ -175,6 +177,10 @@ fn main() {
             refresh_installed_apps,
             save_pinned_apps,
             load_pinned_apps,
+            dock_drop::setup_dock_drop,
+            dock_drop::dock_pins_for_dropped,
+            dock_drop::raise_window_for_drag,
+            dock_drop::open_files_with_app,
             refresh_pinned_apps,
             clear_icon_cache,
             set_custom_icon,

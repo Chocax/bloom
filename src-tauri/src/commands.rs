@@ -1280,6 +1280,13 @@ pub async fn focus_app_windows(app: AppHandle, hwnds: Vec<isize>) {
     .unwrap_or_default();
 }
 
+/// The resolved-icon cache in the config folder. Version 2 dropped icons
+/// resolved before windows' own and relaunch icons took precedence over their
+/// class icon, which had cached helper programs' icons (VSCodium's for
+/// Windhawk) for good.
+const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
+const OLD_ICON_CACHE_FILES: &[&str] = &["icons_cache.json"];
+
 fn get_cache_key(path: &str, name: Option<&str>) -> String {
     let path_lc = path.to_lowercase();
     let name_lc = name.map(|n| n.to_lowercase()).unwrap_or_default();
@@ -1913,11 +1920,6 @@ fn image_size_score(path: &std::path::Path) -> u64 {
 
 static LAST_ICON_SAVE_REQUEST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// Icons are cached as 256 px renders. The file name is versioned so caches
-/// from builds that stored 32 px icons are not reused.
-const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
-const LEGACY_ICON_CACHE_FILE: &str = "icons_cache.json";
-
 pub fn schedule_icon_cache_save(app: AppHandle) {
     let now = crate::utils::get_now_ms();
     LAST_ICON_SAVE_REQUEST.store(now, Ordering::Relaxed);
@@ -1946,33 +1948,34 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
     });
 }
 
-/// The icon a window shows for itself: its class icon, or the one it returns
-/// for `WM_GETICON`.
+/// The icon a window shows for itself, in the order the taskbar uses: the
+/// window's own icon, which apps set per window, before the generic icon of its
+/// window class.
 unsafe fn window_icon(hwnd: HWND) -> Option<String> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, GCL_HICON, HICON, ICON_BIG,
+        GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, HICON, ICON_BIG, ICON_SMALL2,
         SMTO_ABORTIFHUNG, WM_GETICON,
     };
 
-    let mut h_icon = HICON(GetClassLongPtrW(hwnd, GCLP_HICON) as *mut _);
-    if h_icon.is_invalid() {
-        h_icon = HICON(GetClassLongPtrW(hwnd, GCL_HICON) as *mut _);
-    }
-
-    if h_icon.is_invalid() {
+    let own_icon = |kind: u32| {
         let mut res = 0usize;
         let _ = SendMessageTimeoutW(
             hwnd,
             WM_GETICON,
-            windows::Win32::Foundation::WPARAM(ICON_BIG as usize),
+            windows::Win32::Foundation::WPARAM(kind as usize),
             windows::Win32::Foundation::LPARAM(0),
             SMTO_ABORTIFHUNG,
             250,
             Some(&mut res),
         );
-        if res != 0 {
-            h_icon = HICON(res as *mut _);
-        }
+        HICON(res as *mut _)
+    };
+    let mut h_icon = own_icon(ICON_BIG);
+    if h_icon.is_invalid() {
+        h_icon = HICON(GetClassLongPtrW(hwnd, GCLP_HICON) as *mut _);
+    }
+    if h_icon.is_invalid() {
+        h_icon = own_icon(ICON_SMALL2);
     }
 
     if h_icon.is_invalid() {
@@ -1980,6 +1983,15 @@ unsafe fn window_icon(hwnd: HWND) -> Option<String> {
     } else {
         icon_to_base64(h_icon)
     }
+}
+
+/// Whether an executable is a runtime that hosts other apps' windows, so its
+/// file icon (the Java cup) isn't the app's.
+fn is_app_runtime(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    ["java.exe", "javaw.exe", "python.exe", "pythonw.exe"]
+        .iter()
+        .any(|runtime| name.eq_ignore_ascii_case(runtime))
 }
 
 #[tauri::command]
@@ -2015,8 +2027,9 @@ pub async fn get_app_icon(
     }
 
     let cache = ICON_CACHE.get_or_init(|| {
-        // The pre-v2 cache holds the old 32 px icons; drop it so they are re-extracted.
-        let _ = std::fs::remove_file(cache_dir.join(LEGACY_ICON_CACHE_FILE));
+        for old in OLD_ICON_CACHE_FILES {
+            let _ = std::fs::remove_file(cache_dir.join(old));
+        }
         let mut map = std::collections::HashMap::new();
         if let Ok(content) = std::fs::read_to_string(&cache_path) {
             if let Ok(existing) =
@@ -2109,16 +2122,32 @@ pub async fn get_app_icon(
             if is_browser_host_process(&path_owned) {
                 if let Some(icon) = pwa_icon_for_window(HWND(h as *mut _), &path_owned) {
                     CoUninitialize();
-                    return Some(icon);
+                    return Some((icon, true));
                 }
             }
 
+            let h_hwnd = HWND(h as *mut _);
+
+            // The icon the window names for the taskbar comes first: apps whose
+            // window belongs to a helper process (Windhawk runs in VSCodium.exe)
+            // set it to their own icon, while the window class carries the
+            // helper's.
+            if let Some(icon) = crate::utils::get_window_relaunch_icon(h_hwnd)
+                .and_then(|location| crate::utils::icon_location_to_base64(&location))
+            {
+                CoUninitialize();
+                return Some((icon, true));
+            }
+
             // The window icon is usually 32 px, so dock requests try the 256 px
-            // file icon first and use this one as a fallback in Strategy 4.
-            let res = if large {
+            // file icon first and use this one as a fallback in Strategy 4. A
+            // runtime's own icon says nothing about the app it runs, so there
+            // the window icon stays first; it isn't cached under the runtime's
+            // 256 px key, which every app it runs shares.
+            let res = if large && !is_app_runtime(&path_owned) {
                 None
             } else {
-                window_icon(HWND(h as *mut _))
+                window_icon(h_hwnd).map(|icon| (icon, !large))
             };
 
             CoUninitialize();
@@ -2127,11 +2156,13 @@ pub async fn get_app_icon(
         .await
         .unwrap_or(None);
 
-        if let Some(base64) = result {
-            if let Ok(mut c) = cache.lock() {
-                c.insert(memo_key.clone(), base64.clone());
+        if let Some((base64, cacheable)) = result {
+            if cacheable {
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(memo_key.clone(), base64.clone());
+                }
+                schedule_icon_cache_save(app);
             }
-            schedule_icon_cache_save(app);
             return Ok(Some(base64));
         }
     }
@@ -2289,6 +2320,14 @@ fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<S
 /// scan emits `installed-apps-updated`, then saves the corrected list. Names
 /// that differ from the file name are kept as they are.
 fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
+    // A Windows program that only starts a Store app (notepad.exe on
+    // Windows 11) is pinned as that app, so its window matches the pin.
+    for app in &mut apps {
+        if let Some(id) = crate::utils::packaged_app_for_program(&app.path) {
+            app.path = id;
+            app.executable = None;
+        }
+    }
     // A web app pinned from its running window was saved as its browser
     // (chrome.exe), so it launched the browser and showed its icon; it gets
     // the installed web app's id instead.
@@ -2328,15 +2367,65 @@ pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo>
         .app_config_dir()
         .unwrap_or_default()
         .join("pinned_apps.json");
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            return if raw == Some(true) {
-                apps
-            } else {
-                refresh_pinned_apps(apps).await.unwrap_or_default()
-            };
+    let apps = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<Vec<AppInfo>>(&content).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            taskbar_pins_for_new_user(&app, &path).await
         }
+        Err(_) => None,
+    };
+    if let Some(apps) = apps {
+        return if raw == Some(true) {
+            apps
+        } else {
+            refresh_pinned_apps(apps).await.unwrap_or_default()
+        };
     }
+    default_pinned_apps()
+}
+
+/// A new installation's dock starts with the apps pinned to the taskbar,
+/// saved once so later taskbar changes don't move it. Existing installations
+/// keep the dock they had, and a taskbar with no readable pins gets the
+/// default dock.
+async fn taskbar_pins_for_new_user(
+    app: &AppHandle,
+    path: &std::path::Path,
+) -> Option<Vec<AppInfo>> {
+    if crate::onboarding::get_onboarding_completed(app.clone()).unwrap_or(true) {
+        return None;
+    }
+    let shortcut_folder = path.with_file_name("pinned shortcuts");
+    let pins = tauri::async_runtime::spawn_blocking(move || unsafe {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let pins = crate::taskbar_pins::read(&shortcut_folder);
+        if initialized {
+            CoUninitialize();
+        }
+        pins
+    })
+    .await
+    .ok()
+    .filter(|pins| !pins.is_empty())?;
+
+    let _guard = PINNED_FILE_LOCK.lock().ok()?;
+    // The dock and the settings preview can both get here first.
+    if let Ok(content) = std::fs::read_to_string(path) {
+        return serde_json::from_str(&content).ok();
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let content = serde_json::to_string(&pins).ok()?;
+    crate::utils::atomic_write_file(path, content.as_bytes()).ok()?;
+    crate::diagnostics::record("dock", &format!("source=taskbar-pins count={}", pins.len()));
+    Some(pins)
+}
+
+fn default_pinned_apps() -> Vec<AppInfo> {
     vec![
         AppInfo {
             name: "File Explorer".into(),
@@ -3093,8 +3182,14 @@ pub fn set_volume(volume: f32) {
     }
 }
 
-/// Full path of a running process, or `None` when it can't be opened.
+/// Full path of a running process. A process this user can't open (one
+/// running elevated or as a service, such as NVIDIA's tray host, #476) is
+/// looked up in the system's process list instead. `None` when neither works.
 pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
+    opened_process_image_path(pid).or_else(|| listed_process_image_path(pid))
+}
+
+unsafe fn opened_process_image_path(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -3113,6 +3208,109 @@ pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
     let _ = CloseHandle(handle);
     res.ok()?;
     Some(String::from_utf16_lossy(&buf[..size as usize]))
+}
+
+/// A process's image path from the system's process list
+/// (`SystemProcessIdInformation`), which needs no handle to the process. The
+/// kernel names the file by its device (`\Device\HarddiskVolume3\...`);
+/// that is mapped back to a drive letter.
+unsafe fn listed_process_image_path(pid: u32) -> Option<String> {
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS,
+    };
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+    #[repr(C)]
+    struct SystemProcessIdInformation {
+        process_id: usize,
+        image_name: UnicodeString,
+    }
+    const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+
+    if pid == 0 {
+        return None;
+    }
+    // The longest path a UNICODE_STRING can hold.
+    let mut buffer = vec![0u16; (u16::MAX / 2) as usize];
+    let mut info = SystemProcessIdInformation {
+        process_id: pid as usize,
+        image_name: UnicodeString {
+            length: 0,
+            maximum_length: (buffer.len() * 2) as u16,
+            buffer: buffer.as_mut_ptr(),
+        },
+    };
+    let status = NtQuerySystemInformation(
+        SYSTEM_PROCESS_ID_INFORMATION,
+        &mut info as *mut SystemProcessIdInformation as *mut std::ffi::c_void,
+        std::mem::size_of::<SystemProcessIdInformation>() as u32,
+        std::ptr::null_mut(),
+    );
+    if status.is_err() || info.image_name.length == 0 {
+        return None;
+    }
+    let nt_path = String::from_utf16_lossy(&buffer[..info.image_name.length as usize / 2]);
+    // Tray polls look up every window, so the drive map is reused briefly.
+    type DriveMap = Vec<(String, String)>;
+    static DEVICES: std::sync::Mutex<Option<(std::time::Instant, DriveMap)>> =
+        std::sync::Mutex::new(None);
+    let mut cached = DEVICES.lock().ok()?;
+    if cached
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(10))
+    {
+        *cached = Some((std::time::Instant::now(), dos_devices()));
+    }
+    dos_path_from_device_path(&nt_path, &cached.as_ref()?.1)
+}
+
+/// Each drive letter with the device it maps to (`C:` → `\Device\HarddiskVolume3`).
+unsafe fn dos_devices() -> Vec<(String, String)> {
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let mut devices = Vec::new();
+    let mut target = vec![0u16; 1024];
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        let wide: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
+        let len = QueryDosDeviceW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut target));
+        if len == 0 {
+            continue;
+        }
+        // The first of the NUL-separated targets is the current one.
+        let first = target[..len as usize]
+            .split(|&c| c == 0)
+            .next()
+            .unwrap_or_default();
+        if !first.is_empty() {
+            devices.push((drive, String::from_utf16_lossy(first)));
+        }
+    }
+    devices
+}
+
+/// A kernel device path as a Win32 path, given the drive letters' devices.
+/// Network paths (`\Device\Mup\server\share`) become UNC paths.
+fn dos_path_from_device_path(nt_path: &str, devices: &[(String, String)]) -> Option<String> {
+    let starts_with = |path: &str, prefix: &str| {
+        path.as_bytes().get(prefix.len()) == Some(&b'\\')
+            && path
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    for (drive, device) in devices {
+        if starts_with(nt_path, device) {
+            return Some(format!("{drive}{}", &nt_path[device.len()..]));
+        }
+    }
+    if starts_with(nt_path, "\\Device\\Mup") {
+        return Some(format!("\\{}", &nt_path["\\Device\\Mup".len()..]));
+    }
+    None
 }
 
 /// The name an app goes by in the Start menu, from the installed-apps scan:
@@ -4410,6 +4608,19 @@ pub fn setup_settings_watcher(app: AppHandle) {
 }
 
 #[cfg(test)]
+mod app_runtime_tests {
+    use super::is_app_runtime;
+
+    #[test]
+    fn matches_runtimes_by_file_name() {
+        assert!(is_app_runtime(r"C:\Program Files\Java\bin\javaw.exe"));
+        assert!(is_app_runtime(r"C:\Python\PYTHONW.EXE"));
+        assert!(!is_app_runtime(r"C:\Java\launcher.exe"));
+        assert!(!is_app_runtime(r"C:\apps\notjavaw.exe"));
+    }
+}
+
+#[cfg(test)]
 mod centered_icon_size_tests {
     use super::centered_icon_size;
 
@@ -4919,5 +5130,49 @@ mod preview_title_tests {
     fn falls_back_to_the_app_name_for_untitled_windows() {
         assert_eq!(preview_title("", "Microsoft Word"), "Microsoft Word");
         assert_eq!(preview_title("   ", "Microsoft Word"), "Microsoft Word");
+    }
+}
+
+#[cfg(test)]
+mod process_path_tests {
+    use super::{dos_path_from_device_path, listed_process_image_path};
+
+    #[test]
+    fn maps_a_device_path_to_its_drive() {
+        let devices = vec![
+            ("C:".to_string(), r"\Device\HarddiskVolume3".to_string()),
+            ("D:".to_string(), r"\Device\HarddiskVolume12".to_string()),
+        ];
+        assert_eq!(
+            dos_path_from_device_path(
+                r"\Device\HarddiskVolume3\Windows\System32\DriverStore\NVDisplay.Container.exe",
+                &devices
+            ),
+            Some(r"C:\Windows\System32\DriverStore\NVDisplay.Container.exe".into())
+        );
+        // Volume3 must not claim Volume12's paths.
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume12\Games\game.exe", &devices),
+            Some(r"D:\Games\game.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\Mup\server\share\app.exe", &devices),
+            Some(r"\\server\share\app.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume9\ü.exe", &devices),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_a_process_path_without_opening_it() {
+        let own = std::env::current_exe().unwrap();
+        let listed = unsafe { listed_process_image_path(std::process::id()) }.unwrap();
+        assert!(
+            listed.eq_ignore_ascii_case(&own.to_string_lossy()),
+            "{listed} != {}",
+            own.display()
+        );
     }
 }
