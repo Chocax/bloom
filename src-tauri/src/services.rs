@@ -5254,9 +5254,10 @@ pub fn trigger_app_scan() {
                                         };
 
                                         if is_launchable_entry(&name, &path) {
-                                            // AUMIDs have no executable of their own; storing the
-                                            // whole id here would make exe-name matching think any
-                                            // browser window belongs to this app.
+                                            // An AUMID has no executable of its own, so use the one
+                                            // its shortcut starts. Storing the whole id here would
+                                            // make exe-name matching think any browser window
+                                            // belongs to this app.
                                             let executable =
                                                 if path.contains('\\') || path.contains('/') {
                                                     std::path::Path::new(&path)
@@ -5264,7 +5265,8 @@ pub fn trigger_app_scan() {
                                                         .and_then(|n| n.to_str())
                                                         .map(|s| s.to_string())
                                                 } else {
-                                                    None
+                                                    shortcut_target(absolute_pidl)
+                                                        .and_then(|target| own_executable(&target))
                                                 };
                                             apps.push(AppInfo {
                                                 name,
@@ -5318,6 +5320,7 @@ pub fn trigger_app_scan() {
         unsafe {
             CoUninitialize();
         }
+        forget_shared_executables(&mut apps);
 
         if let Some(c) = INSTALLED_APPS_CACHE.get() {
             if let Ok(mut lock) = c.lock() {
@@ -5379,6 +5382,84 @@ fn is_helper_name(name: &str) -> bool {
     lower
         .split(|c: char| !c.is_alphanumeric())
         .any(|token| HELPER_WORDS.contains(&token))
+}
+
+/// The program an apps-folder entry starts: its shortcut's target. Packaged
+/// apps have none.
+unsafe fn shortcut_target(
+    pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST,
+) -> Option<String> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromIDList};
+
+    // System.Link.TargetParsingPath
+    let key = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
+        pid: 2,
+    };
+    let item: IShellItem2 = SHCreateItemFromIDList(pidl).ok()?;
+    let value = item.GetString(&key).ok()?;
+    let target = String::from_utf16_lossy(value.as_wide());
+    windows::Win32::System::Com::CoTaskMemFree(Some(value.0 as *const _));
+    Some(target).filter(|target| !target.is_empty())
+}
+
+/// The file name of a shortcut's target when it is the app's own program.
+/// Browsers, runtimes and launchers start many apps, so a window of theirs
+/// says nothing about which app it is.
+fn own_executable(target: &str) -> Option<String> {
+    const SHARED: &[&str] = &[
+        "brave.exe",
+        "chrome.exe",
+        "chrome_proxy.exe",
+        "cmd.exe",
+        "conhost.exe",
+        "cscript.exe",
+        "explorer.exe",
+        "java.exe",
+        "javaw.exe",
+        "mmc.exe",
+        "msedge.exe",
+        "msedge_proxy.exe",
+        "mshta.exe",
+        "msiexec.exe",
+        "node.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "py.exe",
+        "python.exe",
+        "pythonw.exe",
+        "pyw.exe",
+        "rundll32.exe",
+        "update.exe",
+        "vivaldi.exe",
+        "wscript.exe",
+    ];
+    let file = target.rsplit(['\\', '/']).next()?.trim();
+    let lower = file.to_lowercase();
+    (lower.len() > ".exe".len() && lower.ends_with(".exe") && !SHARED.contains(&lower.as_str()))
+        .then(|| file.to_string())
+}
+
+/// Several apps can also start one program that isn't on the list above. Its
+/// windows can't tell them apart either, so none of those ids keeps it.
+fn forget_shared_executables(apps: &mut [AppInfo]) {
+    let is_id = |app: &AppInfo| !app.path.contains(['\\', '/']);
+    let mut starts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for app in apps.iter().filter(|app| is_id(app)) {
+        if let Some(exe) = &app.executable {
+            *starts.entry(exe.to_lowercase()).or_default() += 1;
+        }
+    }
+    for app in apps.iter_mut().filter(|app| is_id(app)) {
+        if app
+            .executable
+            .as_ref()
+            .is_some_and(|exe| starts[&exe.to_lowercase()] > 1)
+        {
+            app.executable = None;
+        }
+    }
 }
 
 fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32) {
@@ -6531,6 +6612,45 @@ fn recover_from_webview_failure(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_ids_keep_the_program_only_they_start() {
+        use super::own_executable;
+        assert_eq!(
+            own_executable("C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe").as_deref(),
+            Some("Docker Desktop.exe")
+        );
+        for shared in [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome_proxy.exe",
+            "C:\\Python314\\pythonw.exe",
+            "C:\\Users\\x\\AppData\\Local\\Discord\\Update.exe",
+        ] {
+            assert_eq!(own_executable(shared), None, "{shared}");
+        }
+        assert_eq!(own_executable("C:\\Docs\\Manual.pdf"), None);
+
+        let app = |path: &str, exe: &str| crate::types::AppInfo {
+            name: path.into(),
+            path: path.into(),
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: Some(exe.into()),
+            all_hwnds: None,
+        };
+        let mut apps = vec![
+            app("com.nvidia.nvapp", "NVIDIA App.exe"),
+            app("Suite.Writer", "suite.exe"),
+            app("Suite.Calc", "Suite.exe"),
+            app("C:\\Suite\\suite.exe", "suite.exe"),
+        ];
+        super::forget_shared_executables(&mut apps);
+        let kept: Vec<_> = apps.iter().map(|app| app.executable.as_deref()).collect();
+        assert_eq!(
+            kept,
+            [Some("NVIDIA App.exe"), None, None, Some("suite.exe")]
+        );
+    }
+
     #[test]
     fn smart_dock_overlap_uses_the_expanded_bar_instead_of_the_live_pill() {
         let expanded = super::dock_span_px(
