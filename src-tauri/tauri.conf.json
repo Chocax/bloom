@@ -51,7 +51,8 @@
         "skipTaskbar": false,
         "shadow": true,
         "visible": false,
-        "center": true
+        "center": true,
+        "dragDropEnabled": false
       },
       {
         "label": "overlay",
