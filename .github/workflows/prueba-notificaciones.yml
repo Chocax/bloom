@@ -1,0 +1,23 @@
+name: Prueba de notificaciones
+
+on:
+  push:
+    branches: ["exp/prueba-notificaciones"]
+    paths: ["prueba-notificaciones/**", ".github/workflows/prueba-notificaciones.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: prueba-notificaciones
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prueba-notificaciones
+          path: prueba-notificaciones/target/release/prueba-notificaciones.exe
