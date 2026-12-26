@@ -1557,11 +1557,38 @@ img {
 	padding: 12px 14px 12px 14px;
 	display: flex;
 	flex-direction: column;
-	justify-content: space-between;
-	align-items: center;
+	justify-content: flex-start;
+	align-items: stretch;
 	color: var(--bloom-text, white);
 	border-radius: 0 0 18px 18px;
 	overflow: hidden;
+}
+
+.cc-sections {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+	flex: 1;
+	min-height: 0;
+}
+
+.cc-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	min-height: 56px;
+	padding: 0 16px;
+	text-align: center;
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+}
+
+.cc-empty-hint {
+	font-size: 9.5px;
+	opacity: 0.75;
 }
 
 /* Shelf panel */
@@ -1988,11 +2015,22 @@ img {
 
 /* Pills Grid */
 .cc-pills-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-content: flex-start;
 	gap: 10px;
 	width: 100%;
-	height: 78px;
+}
+
+.cc-pills-grid > .cc-pill-tile {
+	flex: 0 0 calc(50% - 5px);
+	min-width: 0;
+}
+
+/* An odd last tile spans the full row instead of floating in the middle. */
+.cc-pills-grid--odd > .cc-pill-tile:last-child {
+	flex-basis: 100%;
 }
 
 .cc-pill-tile {
@@ -2032,8 +2070,9 @@ img {
 }
 
 .cc-pill-icon-wrapper svg {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
+	flex: none;
 }
 
 .cc-pill-info {
@@ -2113,18 +2152,45 @@ img {
 	color: var(--bloom-bg-expanded, black);
 }
 
-/* Circular Actions Row */
+/* Circular Actions Row: uniform 38px bubbles, gaps tuned by count */
 .cc-circular-actions-row {
+	--cc-bubble: 38px;
+	--cc-bubble-gap: 20px;
 	display: flex;
-	justify-content: space-between;
+	justify-content: center;
 	align-items: center;
+	gap: var(--cc-bubble-gap);
 	width: 100%;
-	padding: 0 4px;
+	padding: 0 2px;
+	box-sizing: border-box;
+	flex-wrap: nowrap;
+}
+
+/* Six bubbles fill the row; fewer stay centred with balanced gaps. */
+.cc-circular-actions-row[data-count="6"] {
+	justify-content: space-between;
+	gap: 0;
+}
+
+.cc-circular-actions-row[data-count="4"] {
+	--cc-bubble-gap: 22px;
+}
+
+.cc-circular-actions-row[data-count="3"] {
+	--cc-bubble-gap: 24px;
+}
+
+.cc-circular-actions-row[data-count="2"] {
+	--cc-bubble-gap: 24px;
+}
+
+.cc-circular-actions-row[data-count="1"] {
+	--cc-bubble-gap: 0;
 }
 
 .cc-circular-btn {
-	width: 32px;
-	height: 32px;
+	width: var(--cc-bubble, 38px);
+	height: var(--cc-bubble, 38px);
 	border-radius: 50%;
 	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
 	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.02));
@@ -2157,6 +2223,23 @@ img {
 	background: rgba(255, 255, 255, 0.9);
 }
 
+.cc-circular-btn.unavailable {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.cc-circular-btn.unavailable:hover {
+	transform: none;
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.04));
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.7));
+}
+
+.cc-circular-btn svg {
+	width: 18px;
+	height: 18px;
+	flex: none;
+}
+
 /* Classic Sliders Area */
 .cc-classic-sliders-area {
 	display: flex;
@@ -2186,9 +2269,10 @@ img {
 }
 
 .cc-classic-slider-label svg {
-	opacity: 0.7;
-	width: 12px;
-	height: 12px;
+	opacity: 0.75;
+	width: 14px;
+	height: 14px;
+	flex: none;
 }
 
 .cc-classic-slider-track {

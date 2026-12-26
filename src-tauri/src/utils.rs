@@ -1303,6 +1303,36 @@ pub unsafe fn hbitmap_to_base64(hbitmap: windows::Win32::Graphics::Gdi::HBITMAP)
     wic_bitmap_to_base64(&factory, &bitmap)
 }
 
+/// Like `hbitmap_to_base64`, but keeps only the `width` x `height` area at
+/// (`x`, `y`).
+pub unsafe fn hbitmap_region_to_base64(
+    hbitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Option<String> {
+    let factory: IWICImagingFactory =
+        CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+    let bitmap = factory
+        .CreateBitmapFromHBITMAP(
+            hbitmap,
+            windows::Win32::Graphics::Gdi::HPALETTE::default(),
+            windows::Win32::Graphics::Imaging::WICBitmapUsePremultipliedAlpha,
+        )
+        .ok()?;
+    let clipper = factory.CreateBitmapClipper().ok()?;
+    let rect = windows::Win32::Graphics::Imaging::WICRect {
+        X: x,
+        Y: y,
+        Width: width,
+        Height: height,
+    };
+    clipper.Initialize(&bitmap, &rect).ok()?;
+    let source: windows::Win32::Graphics::Imaging::IWICBitmapSource = clipper.cast().ok()?;
+    wic_bitmap_to_base64(&factory, &source)
+}
+
 unsafe fn wic_bitmap_to_base64(
     factory: &IWICImagingFactory,
     bitmap: &windows::Win32::Graphics::Imaging::IWICBitmapSource,

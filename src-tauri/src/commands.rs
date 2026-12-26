@@ -1422,6 +1422,105 @@ pub(crate) fn shell_app_name(aumid: &str) -> Option<String> {
 /// Resolves the icon of a shell application id (Store/UWP/packaged PWA) through
 /// `shell:AppsFolder`. `SHGetFileInfoW` cannot handle these; `IShellItemImageFactory` can.
 fn icon_from_aumid(aumid: &str) -> Option<String> {
+    let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
+    if id.is_empty() {
+        return None;
+    }
+    shell_item_icon(&format!("shell:AppsFolder\\{}", id), false)
+}
+
+/// Size of a 32-bit bitmap and the box around its pixels that have any opacity,
+/// as `(width, height, [left, top, right, bottom])` with an inclusive box.
+/// `None` when the bitmap can't be read or is fully transparent.
+unsafe fn opaque_bounds(
+    hbitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+) -> Option<(i32, i32, [i32; 4])> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
+
+    let mut bitmap = BITMAP::default();
+    if GetObjectW(
+        hbitmap.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bitmap as *mut BITMAP as *mut _),
+    ) == 0
+    {
+        return None;
+    }
+    let (width, height) = (bitmap.bmWidth, bitmap.bmHeight.abs());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let dc = CreateCompatibleDC(None);
+    let rows = GetDIBits(
+        dc,
+        hbitmap,
+        0,
+        height as u32,
+        Some(pixels.as_mut_ptr() as *mut _),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    let _ = DeleteDC(dc);
+    if rows == 0 {
+        return None;
+    }
+
+    let (mut left, mut top, mut right, mut bottom) = (width, height, -1, -1);
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[((y * width + x) * 4 + 3) as usize] != 0 {
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if right < 0 {
+        return None;
+    }
+    Some((width, height, [left, top, right, bottom]))
+}
+
+/// The smallest standard icon size whose square, centered in a `width` x
+/// `height` bitmap, holds the whole inclusive `bounds` box. `None` when only the
+/// full bitmap does.
+fn centered_icon_size(width: i32, height: i32, bounds: [i32; 4]) -> Option<i32> {
+    let [left, top, right, bottom] = bounds;
+    [16, 20, 24, 32, 40, 48, 64, 72, 96, 128]
+        .into_iter()
+        .find(|&size| {
+            let (x, y) = ((width - size) / 2, (height - size) / 2);
+            size < width.min(height)
+                && left >= x
+                && top >= y
+                && right < x + size
+                && bottom < y + size
+        })
+}
+
+/// Renders a shell item's icon (an app id or a file path) at 256x256 through
+/// `IShellItemImageFactory`. With `trim_small`, a file whose largest icon is
+/// smaller comes back as just that icon: the shell draws it in the middle of
+/// the 256 px canvas, which would otherwise show up as a dot in the dock.
+fn shell_item_icon(parsing_name: &str, trim_small: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::UI::Shell::{
@@ -1429,12 +1528,6 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
             SIIGBF_ICONONLY,
         };
 
-        let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
-        if id.is_empty() {
-            return None;
-        }
-
-        let parsing_name = format!("shell:AppsFolder\\{}", id);
         let wide: Vec<u16> = parsing_name
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -1450,8 +1543,21 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
         if hbitmap.0.is_null() {
             return None;
         }
+        let region = if trim_small {
+            let Some((width, height, bounds)) = opaque_bounds(hbitmap) else {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
+                return None;
+            };
+            centered_icon_size(width, height, bounds)
+                .map(|size| ((width - size) / 2, (height - size) / 2, size))
+        } else {
+            None
+        };
 
-        let result = crate::utils::hbitmap_to_base64(hbitmap);
+        let result = match region {
+            Some((x, y, size)) => crate::utils::hbitmap_region_to_base64(hbitmap, x, y, size, size),
+            None => crate::utils::hbitmap_to_base64(hbitmap),
+        };
         let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
         result
     }
@@ -1842,16 +1948,72 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
     });
 }
 
+/// The icon a window shows for itself, in the order the taskbar uses: the
+/// window's own icon, which apps set per window, before the generic icon of its
+/// window class.
+unsafe fn window_icon(hwnd: HWND) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, HICON, ICON_BIG, ICON_SMALL2,
+        SMTO_ABORTIFHUNG, WM_GETICON,
+    };
+
+    let own_icon = |kind: u32| {
+        let mut res = 0usize;
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_GETICON,
+            windows::Win32::Foundation::WPARAM(kind as usize),
+            windows::Win32::Foundation::LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            250,
+            Some(&mut res),
+        );
+        HICON(res as *mut _)
+    };
+    let mut h_icon = own_icon(ICON_BIG);
+    if h_icon.is_invalid() {
+        h_icon = HICON(GetClassLongPtrW(hwnd, GCLP_HICON) as *mut _);
+    }
+    if h_icon.is_invalid() {
+        h_icon = own_icon(ICON_SMALL2);
+    }
+
+    if h_icon.is_invalid() {
+        None
+    } else {
+        icon_to_base64(h_icon)
+    }
+}
+
+/// Whether an executable is a runtime that hosts other apps' windows, so its
+/// file icon (the Java cup) isn't the app's.
+fn is_app_runtime(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    ["java.exe", "javaw.exe", "python.exe", "pythonw.exe"]
+        .iter()
+        .any(|runtime| name.eq_ignore_ascii_case(runtime))
+}
+
 #[tauri::command]
 pub async fn get_app_icon(
     app: AppHandle,
     path: String,
     name: Option<String>,
     hwnd: Option<isize>,
+    large: Option<bool>,
 ) -> Result<Option<String>, String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let cache_key = get_cache_key(&path, name.as_deref());
+    // Only the dock asks for 256 px file icons; the tray popup and other lists
+    // keep the shell's 32 px icon, which every app provides. The two are cached
+    // separately because the same exe can show in both.
+    let large = large.unwrap_or(false);
+    let memo_key = if large {
+        format!("{cache_key}|256")
+    } else {
+        cache_key.clone()
+    };
 
     // Strategy 0: Check for custom icon first
     let custom_icons_dir = cache_dir.join("custom_icons");
@@ -1881,7 +2043,7 @@ pub async fn get_app_icon(
 
     // Strategy 1: Check persistent in-memory cache
     if let Ok(c) = cache.lock() {
-        if let Some(icon) = c.get(&cache_key) {
+        if let Some(icon) = c.get(&memo_key) {
             return Ok(Some(icon.clone()));
         }
     }
@@ -1937,7 +2099,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                c.insert(memo_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -1951,10 +2113,6 @@ pub async fn get_app_icon(
             use windows::Win32::System::Com::{
                 CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
             };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, ICON_SMALL2,
-                SMTO_ABORTIFHUNG, WM_GETICON,
-            };
 
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
@@ -1964,7 +2122,7 @@ pub async fn get_app_icon(
             if is_browser_host_process(&path_owned) {
                 if let Some(icon) = pwa_icon_for_window(HWND(h as *mut _), &path_owned) {
                     CoUninitialize();
-                    return Some(icon);
+                    return Some((icon, true));
                 }
             }
 
@@ -1978,39 +2136,18 @@ pub async fn get_app_icon(
                 .and_then(|location| crate::utils::icon_location_to_base64(&location))
             {
                 CoUninitialize();
-                return Some(icon);
+                return Some((icon, true));
             }
 
-            // Then the order the taskbar uses: the window's own icon, which apps
-            // set per window, before the generic icon of its window class.
-            let window_icon = |kind: u32| {
-                let mut res = 0usize;
-                let _ = SendMessageTimeoutW(
-                    h_hwnd,
-                    WM_GETICON,
-                    windows::Win32::Foundation::WPARAM(kind as usize),
-                    windows::Win32::Foundation::LPARAM(0),
-                    SMTO_ABORTIFHUNG,
-                    250,
-                    Some(&mut res),
-                );
-                windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _)
-            };
-            let mut h_icon = window_icon(ICON_BIG);
-            if h_icon.is_invalid() {
-                h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                    h_hwnd, GCLP_HICON,
-                )
-                    as *mut _);
-            }
-            if h_icon.is_invalid() {
-                h_icon = window_icon(ICON_SMALL2);
-            }
-
-            let res = if !h_icon.is_invalid() {
-                icon_to_base64(h_icon)
-            } else {
+            // The window icon is usually 32 px, so dock requests try the 256 px
+            // file icon first and use this one as a fallback in Strategy 4. A
+            // runtime's own icon says nothing about the app it runs, so there
+            // the window icon stays first; it isn't cached under the runtime's
+            // 256 px key, which every app it runs shares.
+            let res = if large && !is_app_runtime(&path_owned) {
                 None
+            } else {
+                window_icon(h_hwnd).map(|icon| (icon, !large))
             };
 
             CoUninitialize();
@@ -2019,18 +2156,20 @@ pub async fn get_app_icon(
         .await
         .unwrap_or(None);
 
-        if let Some(base64) = result {
-            if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+        if let Some((base64, cacheable)) = result {
+            if cacheable {
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(memo_key.clone(), base64.clone());
+                }
+                schedule_icon_cache_save(app);
             }
-            schedule_icon_cache_save(app);
             return Ok(Some(base64));
         }
     }
 
     // Strategy 4: Extract icon from file path
     let path_clone = path.clone();
-    let ck_clone = cache_key.clone();
+    let ck_clone = memo_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
@@ -2072,6 +2211,23 @@ pub async fn get_app_icon(
                 }
             }
 
+            // A 256 px icon stays sharp when the dock is scaled above 100%;
+            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback.
+            if large && icon_data.is_none() {
+                icon_data = shell_item_icon(&actual_path, true);
+            }
+
+            // Without a file icon of its own, a running app keeps its window icon,
+            // as outside the dock. It belongs to that window, so it isn't cached
+            // under the path's 256 px key.
+            let mut cache_result = true;
+            if large && icon_data.is_none() {
+                if let Some(h) = hwnd {
+                    icon_data = window_icon(HWND(h as *mut _));
+                    cache_result = icon_data.is_none();
+                }
+            }
+
             if icon_data.is_none() {
                 let mut shfi: SHFILEINFOW = std::mem::zeroed();
                 let path_u16: Vec<u16> = actual_path
@@ -2093,8 +2249,10 @@ pub async fn get_app_icon(
             }
 
             if let Some(ref base64) = icon_data {
-                if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
-                    lock.insert(ck_clone, base64.clone());
+                if cache_result {
+                    if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
+                        lock.insert(ck_clone, base64.clone());
+                    }
                 }
             }
             icon_data
@@ -4464,6 +4622,44 @@ pub fn setup_settings_watcher(app: AppHandle) {
             let _ = CloseHandle(dir_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod app_runtime_tests {
+    use super::is_app_runtime;
+
+    #[test]
+    fn matches_runtimes_by_file_name() {
+        assert!(is_app_runtime(r"C:\Program Files\Java\bin\javaw.exe"));
+        assert!(is_app_runtime(r"C:\Python\PYTHONW.EXE"));
+        assert!(!is_app_runtime(r"C:\Java\launcher.exe"));
+        assert!(!is_app_runtime(r"C:\apps\notjavaw.exe"));
+    }
+}
+
+#[cfg(test)]
+mod centered_icon_size_tests {
+    use super::centered_icon_size;
+
+    #[test]
+    fn keeps_a_full_size_icon_whole() {
+        assert_eq!(centered_icon_size(256, 256, [8, 8, 247, 247]), None);
+        assert_eq!(centered_icon_size(256, 256, [0, 0, 255, 255]), None);
+    }
+
+    #[test]
+    fn finds_a_small_icon_drawn_in_the_middle() {
+        // A 32 px icon centered on 256 px starts at 112.
+        assert_eq!(centered_icon_size(256, 256, [112, 112, 143, 143]), Some(32));
+        // Its own transparent margin doesn't change the square.
+        assert_eq!(centered_icon_size(256, 256, [115, 113, 140, 142]), Some(32));
+        assert_eq!(centered_icon_size(256, 256, [64, 64, 191, 191]), Some(128));
+    }
+
+    #[test]
+    fn uses_the_next_size_when_the_box_is_off_center() {
+        assert_eq!(centered_icon_size(256, 256, [111, 112, 143, 143]), Some(40));
+    }
 }
 
 #[cfg(test)]

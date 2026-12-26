@@ -176,8 +176,8 @@
 }
 
 .qp-row-icon svg {
-	width: 13px;
-	height: 13px;
+	width: 14px;
+	height: 14px;
 }
 
 .qp-row.active .qp-row-icon {
@@ -536,4 +536,127 @@
 	flex: none;
 	font-size: 9.5px;
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
+}
+
+/* Sound view: output and input groups scroll together. */
+.qp-scroll {
+	overflow-y: auto;
+	gap: 6px;
+	padding-right: 2px;
+}
+
+.qp-scroll::-webkit-scrollbar {
+	width: 4px;
+}
+
+.qp-scroll::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.qp-scroll::-webkit-scrollbar-thumb {
+	background: var(--bloom-scrollbar-thumb, rgba(255, 255, 255, 0.1));
+	border-radius: 2px;
+}
+
+.qp-scroll::-webkit-scrollbar-button {
+	display: none;
+}
+
+.qp-group {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.qp-group .qp-list {
+	overflow: visible;
+}
+
+.qp-group-title {
+	padding: 0 8px;
+	font-size: 9.5px;
+	font-weight: 600;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.5));
+}
+
+.qp-group-empty {
+	padding: 4px 8px;
+	font-size: 10px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
+}
+
+.qp-group .qp-row-main:disabled {
+	opacity: 0.6;
+}
+
+/* Power view: lock/sleep/restart/shutdown and their confirmation step. */
+.power-confirm {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 7px;
+	padding: 6px 14px 10px;
+	text-align: center;
+}
+
+.power-confirm-icon {
+	width: 42px;
+	height: 42px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: rgba(255, 69, 58, 0.14);
+	border: 1px solid rgba(255, 69, 58, 0.3);
+	color: #ff6961;
+}
+
+.power-confirm-icon svg {
+	width: 18px;
+	height: 18px;
+}
+
+.power-confirm-title {
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.power-confirm-warning {
+	margin: 0;
+	max-width: 260px;
+	font-size: 10.5px;
+	line-height: 1.45;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+.power-confirm-actions {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+.power-confirm-actions .qp-btn {
+	min-width: 82px;
+}
+
+.qp-btn.danger {
+	background: #ff453a;
+	border-color: #ff453a;
+	color: #fff;
+}
+
+.qp-btn.danger:hover:not(:disabled) {
+	background: #ff5f55;
+	border-color: #ff5f55;
+}
+
+.power-error {
+	padding: 0;
+	color: #ff8a80;
+	font-size: 10px;
 }

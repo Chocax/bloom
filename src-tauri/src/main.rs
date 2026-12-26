@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_alerts;
+mod audio_devices;
 mod battery;
 mod bluetooth;
 mod buds;
@@ -10,13 +11,16 @@ mod dock_drop;
 mod dock_extras;
 mod i18n;
 mod jack;
+mod night_light;
 mod onboarding;
+mod quick_toggles;
 mod services;
 mod settings_window;
 mod shelf;
 mod shelf_preview;
 mod state;
 mod system;
+mod system_power;
 mod taskbar_pins;
 mod tray;
 mod types;
@@ -153,6 +157,7 @@ fn main() {
             change_notch_mode,
             sync_appbar,
             open_app,
+            system_power::system_power_action,
             launch_new_instance,
             update_dock_rect,
             update_notch_rect,
@@ -246,7 +251,17 @@ fn main() {
             bluetooth::bluetooth_unpair,
             bluetooth::bluetooth_refresh_buds,
             usb::usb_list_devices,
-            jack::jack_list_devices
+            jack::jack_list_devices,
+            night_light::get_night_light,
+            night_light::set_night_light,
+            audio_devices::list_audio_devices,
+            audio_devices::set_default_audio_device,
+            quick_toggles::get_dark_mode,
+            quick_toggles::set_dark_mode,
+            quick_toggles::get_mic_mute,
+            quick_toggles::set_mic_mute,
+            quick_toggles::get_keep_awake,
+            quick_toggles::set_keep_awake
         ])
         .setup(|app| {
             if let Err(error) = onboarding::initialize(app.handle()) {

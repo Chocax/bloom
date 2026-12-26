@@ -1,4 +1,5 @@
-import { t, useTranslation } from "../i18n";
+import { useState } from "react";
+import { t, tCount, useTranslation } from "../i18n";
 import {
 	PanelTop,
 	Calendar,
@@ -14,10 +15,14 @@ import {
 	Headphones,
 	SlidersHorizontal,
 	Activity,
-	X
+	X,
+	ChevronRight,
+	LayoutGrid
 } from "lucide-react";
 import { SettingRow } from "./SettingRow";
-import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
+import { CommandCenterLayoutEditor } from "../components/CommandCenterLayoutEditor";
+import { STATUS_WIDGET_DEFS, StatusWidgetsEditor } from "../components/StatusWidgetsEditor";
+import type { CommandCenterConfig as CommandCenterLayout } from "../commandCenter";
 import type { WidgetConfig } from "./types";
 import type { NotchPanelChoice } from "./useSettings";
 
@@ -40,6 +45,8 @@ interface NotchTabProps {
 	toggleCalendar: () => void;
 	controlsPanelEnabled: boolean;
 	toggleControlsPanel: () => void;
+	commandCenterConfig: CommandCenterLayout;
+	handleCommandCenterConfigChange: (config: CommandCenterLayout) => void;
 	devicesPanelEnabled: boolean;
 	toggleDevicesPanel: () => void;
 	systemPanelEnabled: boolean;
@@ -94,6 +101,8 @@ export function NotchTab({
 	toggleCalendar,
 	controlsPanelEnabled,
 	toggleControlsPanel,
+	commandCenterConfig,
+	handleCommandCenterConfigChange,
 	devicesPanelEnabled,
 	toggleDevicesPanel,
 	systemPanelEnabled,
@@ -132,6 +141,43 @@ export function NotchTab({
 	handleWidgetsChange
 }: NotchTabProps) {
 	useTranslation();
+	const [editingLayout, setEditingLayout] = useState<"command-center" | "status-widgets" | null>(
+		null
+	);
+
+	if (editingLayout === "command-center") {
+		return (
+			<CommandCenterLayoutEditor
+				config={commandCenterConfig}
+				onChange={handleCommandCenterConfigChange}
+				onDone={() => setEditingLayout(null)}
+			/>
+		);
+	}
+
+	if (editingLayout === "status-widgets") {
+		return (
+			<StatusWidgetsEditor
+				value={statusWidgets}
+				onChange={handleWidgetsChange}
+				onDone={() => setEditingLayout(null)}
+			/>
+		);
+	}
+
+	const commandCenterSummary = [
+		tCount("settings.layout.tilesCount", commandCenterConfig.tiles.length),
+		tCount("settings.layout.buttonsCount", commandCenterConfig.buttons.length),
+		tCount("settings.layout.slidersCount", commandCenterConfig.sliders.length)
+	].join(" · ");
+	const widgetName = (id: string) => {
+		const def = STATUS_WIDGET_DEFS.find((widget) => widget.id === id);
+		return def ? t(def.labelKey) : id;
+	};
+	const sideSummary = (ids: readonly string[]) =>
+		ids.length === 0 ? t("settings.layout.none") : ids.map(widgetName).join(", ");
+	const statusWidgetsSummary = `${t("settings.layout.left")}: ${sideSummary(statusWidgets.left)} · ${t("settings.layout.right")}: ${sideSummary(statusWidgets.right)}`;
+
 	const panelOn: Record<NotchPanelChoice, boolean> = {
 		calendar: calendarEnabled,
 		"command-center": controlsPanelEnabled,
@@ -247,6 +293,7 @@ export function NotchTab({
 					icon={SlidersHorizontal}
 					label={t("ui.notchTab.commandCenter")}
 					desc={t("ui.notchTab.quickTogglesWiFiAndBluetooth")}
+					divider={!controlsPanelEnabled}
 				>
 					<label className="toggle-switch" title={lastPanelTitle(controlsPanelEnabled)}>
 						<input
@@ -258,6 +305,26 @@ export function NotchTab({
 						<span className="slider"></span>
 					</label>
 				</SettingRow>
+
+				{controlsPanelEnabled && (
+					<button
+						type="button"
+						className="layout-launch-row"
+						onClick={() => setEditingLayout("command-center")}
+					>
+						<span className="layout-launch-icon" aria-hidden="true">
+							<SlidersHorizontal size={14} strokeWidth={1.5} />
+						</span>
+						<span className="layout-launch-text">
+							<span className="layout-launch-title">{t("settings.commandCenter.title")}</span>
+							<span className="layout-launch-meta">{commandCenterSummary}</span>
+						</span>
+						<span className="layout-launch-action">
+							{t("settings.layout.customize")}
+							<ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+						</span>
+					</button>
+				)}
 
 				<SettingRow
 					previewId="system-panel"
@@ -513,13 +580,23 @@ export function NotchTab({
 
 			<div className="setting-group-label">{t("settings.groups.widgets")}</div>
 			<div className="setting-group">
-				<details className="settings-disclosure settings-disclosure-standalone">
-					<summary>
-						{t("ui.notchTab.chooseStatusWidgets")}
-						<span>{t("ui.notchTab.arrangeWhatAppearsBesideTheClock")}</span>
-					</summary>
-					<StatusWidgetConfig value={statusWidgets} onChange={handleWidgetsChange} />
-				</details>
+				<button
+					type="button"
+					className="layout-launch-row"
+					onClick={() => setEditingLayout("status-widgets")}
+				>
+					<span className="layout-launch-icon" aria-hidden="true">
+						<LayoutGrid size={14} strokeWidth={1.5} />
+					</span>
+					<span className="layout-launch-text">
+						<span className="layout-launch-title">{t("settings.layout.statusWidgets")}</span>
+						<span className="layout-launch-meta">{statusWidgetsSummary}</span>
+					</span>
+					<span className="layout-launch-action">
+						{t("settings.layout.customize")}
+						<ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+					</span>
+				</button>
 			</div>
 		</>
 	);

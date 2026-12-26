@@ -33,6 +33,12 @@ import {
 	VOLUME_POSITION_KEY,
 	type HudSide
 } from "../hudSide";
+import {
+	COMMAND_CENTER_CONFIG_KEY,
+	parseCommandCenterConfig,
+	serializeCommandCenterConfig,
+	type CommandCenterConfig
+} from "../commandCenter";
 
 function readBool(val: string | null): boolean {
 	return val === "true";
@@ -72,6 +78,9 @@ export function useSettings() {
 	const [calendarMondayFirst, setCalendarMondayFirst] = useState(false);
 	const [calendarEnabled, setCalendarEnabled] = useState(true);
 	const [controlsPanelEnabled, setControlsPanelEnabled] = useState(true);
+	const [commandCenterConfig, setCommandCenterConfig] = useState<CommandCenterConfig>(() =>
+		parseCommandCenterConfig(localStorage.getItem(COMMAND_CENTER_CONFIG_KEY))
+	);
 	const [devicesPanelEnabled, setDevicesPanelEnabled] = useState(false);
 	const [systemPanelEnabled, setSystemPanelEnabled] = useState(false);
 	const [timerSoundEnabled, setTimerSoundEnabled] = useState(
@@ -257,6 +266,7 @@ export function useSettings() {
 			apply(getVal("bloom-calendar-enabled"), setCalendarEnabled, readBool);
 			apply(getVal("bloom-calendar-monday-first"), setCalendarMondayFirst, readBool);
 			apply(getVal("bloom-notch-command-center-enabled"), setControlsPanelEnabled, readBool);
+			apply(getVal(COMMAND_CENTER_CONFIG_KEY), setCommandCenterConfig, parseCommandCenterConfig);
 			apply(getVal("bloom-notch-devices-enabled"), setDevicesPanelEnabled, readBool);
 			apply(getVal("bloom-notch-system-enabled"), setSystemPanelEnabled, readBool);
 			apply(getVal("bloom-timer-sound-enabled"), setTimerSoundEnabled, readBool);
@@ -460,6 +470,10 @@ export function useSettings() {
 		"bloom-calendar-enabled": setCalendarEnabled,
 		"bloom-calendar-monday-first": setCalendarMondayFirst,
 		"bloom-notch-command-center-enabled": setControlsPanelEnabled,
+		[COMMAND_CENTER_CONFIG_KEY]: {
+			set: (v) => setCommandCenterConfig(parseCommandCenterConfig(v)),
+			defaultValue: ""
+		},
 		"bloom-notch-devices-enabled": setDevicesPanelEnabled,
 		"bloom-notch-system-enabled": setSystemPanelEnabled,
 		"bloom-timer-sound-enabled": setTimerSoundEnabled,
@@ -659,6 +673,11 @@ export function useSettings() {
 		if (!next && enabledPanelCount <= 1) return;
 		setControlsPanelEnabled(next);
 		saveSetting("bloom-notch-command-center-enabled", String(next));
+	};
+
+	const handleCommandCenterConfigChange = (config: CommandCenterConfig) => {
+		setCommandCenterConfig(config);
+		saveSetting(COMMAND_CENTER_CONFIG_KEY, serializeCommandCenterConfig(config));
 	};
 
 	const toggleDevicesPanel = () => {
@@ -1151,6 +1170,8 @@ export function useSettings() {
 		toggleCalendar,
 		controlsPanelEnabled,
 		toggleControlsPanel,
+		commandCenterConfig,
+		handleCommandCenterConfigChange,
 		devicesPanelEnabled,
 		toggleDevicesPanel,
 		systemPanelEnabled,

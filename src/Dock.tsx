@@ -4,6 +4,7 @@ import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
@@ -215,6 +216,9 @@ const Dock = memo(function Dock() {
 	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
 	const pendingIconsRef = useRef(new Set<string>());
+	// Keys whose icon was fetched at dock size (256 px). The tray popup fetches the
+	// smaller shell icon, so an app pinned after showing there fetches again.
+	const largeIconKeysRef = useRef(new Set<string>());
 	const iconGenerationRef = useRef(0);
 	const [, setIconsTick] = useState(0);
 	const [dockMode, setDockMode] = useState(() => {
@@ -300,9 +304,20 @@ const Dock = memo(function Dock() {
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
-	const [scale, setScale] = useState(() =>
+	// The interface scale is applied as webview zoom, so the dock is laid out and
+	// rasterized at its real size. Scaling it with a CSS transform left icons
+	// blurry while idle (#477). The layout code below still divides by `scale`
+	// from when the dock used that transform; with webview zoom the CSS pixel
+	// grid already matches the screen, so it stays 1.
+	const [userScale, setScale] = useState(() =>
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
 	);
+	const scale = 1;
+	useEffect(() => {
+		getCurrentWebview()
+			.setZoom(userScale)
+			.catch(() => {});
+	}, [userScale]);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
 	const updateDockRectRef = useRef<() => void>(() => {});
@@ -476,7 +491,7 @@ const Dock = memo(function Dock() {
 				(apps) => invoke<AppInfo[]>("refresh_pinned_apps", { apps }),
 				(apps) => {
 					updatePins(apps);
-					apps.forEach((app) => fetchIcon(app.path, app.name));
+					apps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 				}
 			).catch(console.error);
 		};
@@ -534,7 +549,7 @@ const Dock = memo(function Dock() {
 				false
 			);
 			refreshPins();
-			pinned.forEach((app) => fetchIcon(app.path, app.name));
+			pinned.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 
 			// Warm the installed-apps cache in the background so the add-app
 			// popup opens with data ready instead of waiting on the scan.
@@ -684,8 +699,8 @@ const Dock = memo(function Dock() {
 					: next;
 			});
 
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
-			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
+			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd, true));
 		};
 
 		poll();
@@ -704,24 +719,27 @@ const Dock = memo(function Dock() {
 		};
 	}, [isDragging, pinnedApps]);
 
-	const fetchIcon = async (path: string, name?: string, hwnd?: number) => {
+	const fetchIcon = async (path: string, name?: string, hwnd?: number, large = false) => {
 		// This is an internal launch target, not an executable the shell can resolve.
 		if (path === "bloom-settings") return;
 		const isHost = isBrowserHost(path);
 		const cacheKey =
 			isHost && name ? `${path}:${name.toLowerCase()}` : hwnd ? `${path}-${hwnd}` : path;
 
-		if (iconsRef.current[cacheKey] || pendingIconsRef.current.has(cacheKey)) return;
+		const cached = iconsRef.current[cacheKey] && (!large || largeIconKeysRef.current.has(cacheKey));
+		if (cached || pendingIconsRef.current.has(cacheKey)) return;
 		pendingIconsRef.current.add(cacheKey);
 		const generation = iconGenerationRef.current;
 		try {
 			const icon = await invoke<string | null>("get_app_icon", {
 				path,
 				name: name || null,
-				hwnd: hwnd || null
+				hwnd: hwnd || null,
+				large
 			});
 			if (icon && generation === iconGenerationRef.current) {
 				iconsRef.current[cacheKey] = icon;
+				if (large) largeIconKeysRef.current.add(cacheKey);
 				if (!isHost) iconsRef.current[path] = icon;
 				setIconsTick((t) => t + 1);
 			}
@@ -739,9 +757,10 @@ const Dock = memo(function Dock() {
 			await invoke("clear_icon_cache");
 			iconGenerationRef.current += 1;
 			pendingIconsRef.current.clear();
+			largeIconKeysRef.current.clear();
 			iconsRef.current = {};
 			setIconsTick((t) => t + 1);
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 		} catch (e) {
 			console.error("Failed to clear icon cache:", e);
 		}
@@ -793,7 +812,7 @@ const Dock = memo(function Dock() {
 			delete iconsRef.current[app.path];
 			if (app.hwnd) delete iconsRef.current[`${app.path}-${app.hwnd}`];
 			setIconsTick((t) => t + 1);
-			fetchIcon(app.path, app.name, app.hwnd);
+			fetchIcon(app.path, app.name, app.hwnd, true);
 		} catch (err) {
 			console.error("Failed to remove custom icon:", err);
 		}
@@ -862,7 +881,7 @@ const Dock = memo(function Dock() {
 		if (!added.length) return;
 		const at = index === undefined ? current.length : Math.max(0, Math.min(index, current.length));
 		updatePins([...current.slice(0, at), ...added, ...current.slice(at)]);
-		added.forEach((pin) => fetchIcon(pin.path, pin.name));
+		added.forEach((pin) => fetchIcon(pin.path, pin.name, undefined, true));
 	};
 
 	/** Pins a running app, as its context menu's Pin does. */

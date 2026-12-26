@@ -37,6 +37,57 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `common.mediaLayout.classic` | Classic |
 | `common.mediaLayout.compact` | Compact |
 
+## Settings → Layout
+
+| Reference key | English text |
+| --- | --- |
+| `settings.layout.commandCenterTitle` | Customize Command Center |
+| `settings.layout.statusWidgetsTitle` | Customize status widgets |
+| `settings.layout.statusWidgets` | Status widgets |
+| `settings.layout.customize` | Customize |
+| `settings.layout.back` | Back |
+| `settings.layout.done` | Done |
+| `settings.layout.reset` | Reset to default |
+| `settings.layout.libraryTitle` | Add to Command Center |
+| `settings.layout.libraryWidgetsTitle` | Add widgets |
+| `settings.layout.allPlaced` | Everything is already added |
+| `settings.layout.maxReached` | Maximum {{max}} reached — remove one first |
+| `settings.layout.maxPerSide` | Up to 2 per side — remove one first |
+| `settings.layout.addItem` | Add {{name}} |
+| `settings.layout.removeItem` | Remove {{name}} |
+| `settings.layout.dragItem` | Drag {{name}} to reorder |
+| `settings.layout.tilesCount_one` | {{count}} tile |
+| `settings.layout.tilesCount_other` | {{count}} tiles |
+| `settings.layout.buttonsCount_one` | {{count}} button |
+| `settings.layout.buttonsCount_other` | {{count}} buttons |
+| `settings.layout.slidersCount_one` | {{count}} slider |
+| `settings.layout.slidersCount_other` | {{count}} sliders |
+| `settings.layout.left` | Left |
+| `settings.layout.right` | Right |
+| `settings.layout.none` | None |
+| `settings.layout.addTile` | Add tile |
+| `settings.layout.addButton` | Add button |
+| `settings.layout.addSlider` | Add slider |
+
+## Settings → Command Center
+
+| Reference key | English text |
+| --- | --- |
+| `settings.commandCenter.title` | Command Center layout |
+| `settings.commandCenter.desc` | Choose, reorder and remove tiles, buttons and sliders |
+| `settings.commandCenter.inNotchHint` | Press and hold a tile or button in the notch's Command Center to edit it there. |
+| `settings.commandCenter.tiles` | Tiles |
+| `settings.commandCenter.buttons` | Buttons |
+| `settings.commandCenter.sliders` | Sliders |
+| `settings.commandCenter.available` | Available to add |
+| `settings.commandCenter.empty` | Drop items here |
+| `settings.commandCenter.addItem` | Add {{name}} |
+| `settings.commandCenter.removeItem` | Remove {{name}} |
+| `settings.commandCenter.moveEarlier` | Move {{name}} earlier |
+| `settings.commandCenter.moveLater` | Move {{name}} later |
+| `settings.commandCenter.reset` | Reset to default |
+| `settings.commandCenter.maxReached` | Maximum {{max}} reached |
+
 ## Settings
 
 | Reference key | English text |
@@ -370,6 +421,40 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `notch.commandCenter.restartBloom` | Restart Bloom |
 | `notch.commandCenter.volume` | Volume |
 | `notch.commandCenter.brightness` | Brightness |
+| `notch.commandCenter.sound` | Sound |
+| `notch.commandCenter.soundStatus` | Output &amp; input |
+| `notch.commandCenter.power` | Power |
+| `notch.commandCenter.powerStatus` | Restart or shut down |
+| `notch.commandCenter.buttonLockPc` | Lock PC |
+| `notch.commandCenter.buttonDoNotDisturb` | Do Not Disturb |
+| `notch.commandCenter.buttonEnergySaver` | Energy Saver |
+| `notch.commandCenter.buttonNightLight` | Night light |
+| `notch.commandCenter.buttonDarkMode` | Dark mode |
+| `notch.commandCenter.buttonMicMute` | Mute microphone |
+| `notch.commandCenter.buttonKeepAwake` | Keep awake |
+| `notch.commandCenter.nightLight` | Night light: {{state}} |
+| `notch.commandCenter.darkMode` | Dark mode: {{state}} |
+| `notch.commandCenter.micMute` | Mute microphone: {{state}} |
+| `notch.commandCenter.keepAwake` | Keep awake: {{state}} |
+| `notch.commandCenter.unavailable` | Unavailable on this PC |
+| `notch.commandCenter.nightLightHint` | Turn on Night light once in Windows Settings |
+| `notch.commandCenter.editCommandCenter` | Edit Command Center |
+| `notch.commandCenter.done` | Done |
+| `notch.commandCenter.resetToDefault` | Reset to default |
+| `notch.commandCenter.tilesSection` | Tiles |
+| `notch.commandCenter.buttonsSection` | Buttons |
+| `notch.commandCenter.slidersSection` | Sliders |
+| `notch.commandCenter.addTile` | Add tile |
+| `notch.commandCenter.addButton` | Add button |
+| `notch.commandCenter.addSlider` | Add slider |
+| `notch.commandCenter.back` | Back |
+| `notch.commandCenter.addItem` | Add {{name}} |
+| `notch.commandCenter.removeItem` | Remove {{name}} |
+| `notch.commandCenter.moveItem` | Drag {{name}} to move |
+| `notch.commandCenter.libraryEmpty` | Everything is already added |
+| `notch.commandCenter.maxReached` | Maximum {{max}} reached — remove one first |
+| `notch.commandCenter.empty` | No controls on the Command Center yet |
+| `notch.commandCenter.emptyHint` | Press and hold to edit and add controls |
 
 ## Notch → System
 
@@ -467,6 +552,8 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.app.copiedToClipboard` | Copied to clipboard |
 | `ui.app.fileNoLongerExistsRemovedFromShelf` | File no longer exists — removed from shelf |
 | `ui.app.couldnTOpenTheFile` | Couldn't open the file |
+| `ui.app.soundDevices` | Sound output and input |
+| `ui.app.powerOptions` | Power options |
 
 ## Bluetooth panel
 
@@ -502,6 +589,39 @@ This page is generated from the [current English catalog](../src/i18n/locales/en
 | `ui.bluetoothPanel.disconnecting` | Disconnecting… |
 | `ui.bluetoothPanel.connecting` | Connecting… |
 | `ui.bluetoothPanel.connectedValue1` | Connected · {{value1}}% |
+
+## Sound Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.soundPanel.title` | Sound |
+| `ui.soundPanel.output` | Output |
+| `ui.soundPanel.input` | Input |
+| `ui.soundPanel.inUse` | In use |
+| `ui.soundPanel.couldNotSwitch` | Couldn't switch to this device |
+| `ui.soundPanel.noOutputs` | No output devices |
+| `ui.soundPanel.noInputs` | No input devices |
+| `ui.soundPanel.moreSoundSettings` | More sound settings |
+
+## Power Panel
+
+| Reference key | English text |
+| --- | --- |
+| `ui.powerPanel.title` | Power |
+| `ui.powerPanel.actions` | System |
+| `ui.powerPanel.lock` | Lock |
+| `ui.powerPanel.lockDesc` | Lock the screen |
+| `ui.powerPanel.sleep` | Sleep |
+| `ui.powerPanel.sleepDesc` | Put the PC to sleep |
+| `ui.powerPanel.restart` | Restart |
+| `ui.powerPanel.restartDesc` | Close everything and restart |
+| `ui.powerPanel.shutDown` | Shut down |
+| `ui.powerPanel.shutDownDesc` | Close everything and turn off the PC |
+| `ui.powerPanel.restartTitle` | Restart this PC? |
+| `ui.powerPanel.shutDownTitle` | Shut down this PC? |
+| `ui.powerPanel.warning` | All apps will close and unsaved work may be lost. |
+| `ui.powerPanel.failed` | Couldn't complete this action |
+| `ui.powerPanel.morePowerSettings` | More power settings |
 
 ## Calendar and timer
 
