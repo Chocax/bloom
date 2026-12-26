@@ -1,0 +1,973 @@
+/* In-notch "Edit Command Center" mode: reorder, remove and add Command Center
+   items. Sits below the notch's 36px top strip like the QuickPanel views. */
+.cc-editor {
+	--cce-ease: cubic-bezier(0.22, 1, 0.36, 1);
+	--cce-text: var(--bloom-text, #ffffff);
+	--cce-muted: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	--cce-card-bg: rgba(255, 255, 255, 0.052);
+	--cce-card-border: rgba(255, 255, 255, 0.085);
+	--cce-card-highlight: rgba(255, 255, 255, 0.07);
+	--cce-card-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+	--cce-item-bg: rgba(255, 255, 255, 0.072);
+	--cce-item-bg-hover: rgba(255, 255, 255, 0.12);
+	--cce-item-bg-active: rgba(255, 255, 255, 0.165);
+	--cce-item-border: rgba(255, 255, 255, 0.075);
+	--cce-item-border-hover: rgba(255, 255, 255, 0.17);
+	--cce-item-highlight: rgba(255, 255, 255, 0.075);
+	--cce-icon: rgba(255, 255, 255, 0.88);
+	--cce-icon-bg: rgba(255, 255, 255, 0.085);
+	--cce-icon-bg-hover: rgba(255, 255, 255, 0.145);
+	--cce-track: rgba(255, 255, 255, 0.14);
+	--cce-dash: rgba(255, 255, 255, 0.24);
+	--cce-badge-bg: rgba(28, 28, 30, 0.92);
+	--cce-badge-border: rgba(255, 255, 255, 0.22);
+	--cce-danger-bg: rgba(255, 69, 58, 0.96);
+	--cce-focus: rgba(255, 255, 255, 0.65);
+	--cce-lift-shadow: 0 12px 28px rgba(0, 0, 0, 0.42), 0 3px 8px rgba(0, 0, 0, 0.26);
+	position: absolute;
+	top: 36px;
+	left: 0;
+	width: 100%;
+	height: calc(100% - 36px);
+	z-index: 2;
+	padding: 5px 14px;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	color: var(--cce-text);
+	border-radius: 0 0 18px 18px;
+	font-size: 11px;
+	background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 32%);
+}
+
+.light-mode .cc-editor {
+	--cce-card-bg: rgba(0, 0, 0, 0.036);
+	--cce-card-border: rgba(0, 0, 0, 0.07);
+	--cce-card-highlight: rgba(255, 255, 255, 0.65);
+	--cce-card-shadow: 0 4px 12px rgba(0, 0, 0, 0.045);
+	--cce-item-bg: rgba(255, 255, 255, 0.74);
+	--cce-item-bg-hover: rgba(255, 255, 255, 0.96);
+	--cce-item-bg-active: #ffffff;
+	--cce-item-border: rgba(0, 0, 0, 0.075);
+	--cce-item-border-hover: rgba(0, 0, 0, 0.14);
+	--cce-item-highlight: rgba(255, 255, 255, 0.9);
+	--cce-icon: rgba(28, 28, 30, 0.82);
+	--cce-icon-bg: rgba(0, 0, 0, 0.055);
+	--cce-icon-bg-hover: rgba(0, 0, 0, 0.085);
+	--cce-track: rgba(0, 0, 0, 0.11);
+	--cce-dash: rgba(0, 0, 0, 0.24);
+	--cce-badge-bg: rgba(44, 44, 46, 0.92);
+	--cce-badge-border: rgba(255, 255, 255, 0.35);
+	--cce-focus: rgba(0, 0, 0, 0.5);
+	--cce-lift-shadow: 0 12px 26px rgba(0, 0, 0, 0.18), 0 3px 8px rgba(0, 0, 0, 0.1);
+	background: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0) 32%);
+}
+
+.cc-editor,
+.cc-editor *,
+.cc-editor *::before,
+.cc-editor *::after {
+	box-sizing: border-box;
+}
+
+.cc-editor button {
+	font-family: inherit;
+}
+
+.cc-editor button:focus-visible,
+.cc-editor .cce-drag-area:focus-visible {
+	outline: 2px solid var(--cce-focus);
+	outline-offset: 2px;
+}
+
+/* ── Views (canvas and library slide in, mirroring each other) ── */
+.cce-view {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	animation: cce-view-in-right 0.26s var(--cce-ease) both;
+}
+
+.cce-view--canvas {
+	animation-name: cce-view-in-left;
+}
+
+@keyframes cce-view-in-right {
+	from {
+		opacity: 0;
+		transform: translateX(18px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+
+@keyframes cce-view-in-left {
+	from {
+		opacity: 0;
+		transform: translateX(-18px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+
+/* ── Header ── */
+.cce-header {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	padding: 0 2px;
+}
+
+.cce-title {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	line-height: 1.2;
+	color: var(--cce-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.cce-actions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cce-count {
+	flex: none;
+	font-size: 9.5px;
+	font-weight: 500;
+	letter-spacing: 0.02em;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+	color: var(--cce-muted);
+	opacity: 0.78;
+}
+
+.cce-reset {
+	flex: none;
+	height: 26px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--cce-muted);
+	font-size: 10.5px;
+	font-weight: 500;
+	letter-spacing: -0.005em;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease),
+		opacity 0.18s var(--cce-ease);
+}
+
+.cce-reset:hover:not(:disabled) {
+	background: var(--cce-item-bg);
+	color: var(--cce-text);
+}
+
+.cce-reset:active:not(:disabled) {
+	scale: 0.96;
+}
+
+.cce-reset:disabled {
+	opacity: 0.34;
+	cursor: default;
+}
+
+.cce-done {
+	flex: none;
+	height: 26px;
+	padding: 0 13px;
+	border: none;
+	border-radius: 999px;
+	background: var(--bloom-text, #ffffff);
+	color: var(--bloom-bg-expanded, #000000);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow:
+		0 1px 3px rgba(0, 0, 0, 0.22),
+		inset 0 1px 0 rgba(255, 255, 255, 0.25);
+	transition:
+		opacity 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease);
+}
+
+.cce-done:hover {
+	opacity: 0.9;
+}
+
+.cce-done:active {
+	scale: 0.97;
+	opacity: 0.82;
+}
+
+.cce-back {
+	flex: none;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	border: 1px solid var(--cce-item-border);
+	background: var(--cce-item-bg);
+	box-shadow: inset 0 1px 0 var(--cce-item-highlight);
+	color: var(--cce-text);
+	cursor: pointer;
+	transition:
+		background-color 0.18s var(--cce-ease),
+		border-color 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease);
+}
+
+.cce-back:hover {
+	background: var(--cce-item-bg-hover);
+	border-color: var(--cce-item-border-hover);
+}
+
+.cce-back:active {
+	scale: 0.94;
+}
+
+.cce-back svg {
+	margin-left: -1px;
+}
+
+/* ── Scrollable body and library list ── */
+.cce-body,
+.cce-library {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	display: flex;
+	flex-direction: column;
+	padding: 0 2px 2px;
+}
+
+.cce-body {
+	gap: 6px;
+}
+
+.cce-library {
+	gap: 8px;
+}
+
+/* Same thin themed scrollbar as the dock's app popup. Setting the standard
+   scrollbar-width would make Chromium ignore these. */
+.cce-body::-webkit-scrollbar,
+.cce-library::-webkit-scrollbar {
+	width: 4px;
+}
+
+.cce-body::-webkit-scrollbar-track,
+.cce-library::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.cce-body::-webkit-scrollbar-thumb,
+.cce-library::-webkit-scrollbar-thumb {
+	background: var(--bloom-scrollbar-thumb, rgba(255, 255, 255, 0.1));
+	border-radius: 999px;
+}
+
+.cce-body::-webkit-scrollbar-button,
+.cce-library::-webkit-scrollbar-button {
+	display: none;
+}
+
+/* ── Sections: caption row above a grouped card ── */
+.cce-section {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.cce-section-head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 18px;
+	padding: 0 1px 0 5px;
+}
+
+.cce-section-title {
+	flex: none;
+	margin: 0;
+	font-size: 9.5px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	line-height: 1;
+	color: var(--cce-muted);
+}
+
+.cce-add-icon {
+	position: relative;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin-left: auto;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	border: 1px solid var(--cce-item-border);
+	background: var(--cce-item-bg);
+	color: var(--cce-icon);
+	cursor: pointer;
+	transition:
+		background-color 0.18s var(--cce-ease),
+		border-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease),
+		opacity 0.18s var(--cce-ease);
+}
+
+/* Comfortable hit area without changing the compact visual size. */
+.cce-add-icon::after {
+	content: "";
+	position: absolute;
+	inset: -4px;
+	border-radius: 50%;
+}
+
+.cce-add-icon:hover:not(:disabled) {
+	background: var(--cce-item-bg-hover);
+	border-color: var(--cce-item-border-hover);
+	color: var(--cce-text);
+}
+
+.cce-add-icon:active:not(:disabled) {
+	scale: 0.9;
+}
+
+.cce-add-icon:disabled {
+	opacity: 0.32;
+	cursor: default;
+}
+
+.cce-card {
+	position: relative;
+	padding: 3px 8px;
+	border-radius: 16px;
+	background: var(--cce-card-bg);
+	border: 1px solid var(--cce-card-border);
+	box-shadow:
+		inset 0 1px 0 var(--cce-card-highlight),
+		var(--cce-card-shadow);
+}
+
+/* ── Tiles: two centred columns, uniform size ── */
+.cce-tiles {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+}
+
+.cce-tiles > .cce-tile-item {
+	position: relative;
+	flex: 0 0 calc(50% - 4px);
+	min-width: 0;
+	height: 34px;
+}
+
+/* An odd last tile spans the full row instead of floating in the middle. */
+.cce-tiles--odd > .cce-tile-item:last-child {
+	flex-basis: 100%;
+}
+
+.cce-tile-drag {
+	height: 100%;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 0 24px 0 11px;
+	border-radius: 999px;
+	background: var(--cce-item-bg);
+	border: 1px solid var(--cce-item-border);
+	box-shadow: inset 0 1px 0 var(--cce-item-highlight);
+	color: var(--cce-text);
+}
+
+.cce-tile-drag > svg {
+	flex: none;
+	color: var(--cce-icon);
+	transition: color 0.18s var(--cce-ease);
+}
+
+.cce-tile-label {
+	flex: 1;
+	min-width: 0;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	line-height: 1.2;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* ── Buttons: uniform 38px circles, gaps tuned by count ── */
+.cce-buttons {
+	--cce-bubble: 38px;
+	--cce-bubble-gap: 18px;
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	justify-content: center;
+	gap: var(--cce-bubble-gap);
+}
+
+.cce-buttons[data-count="6"] {
+	justify-content: space-between;
+	gap: 0;
+}
+
+.cce-buttons[data-count="4"] {
+	--cce-bubble-gap: 22px;
+}
+
+.cce-buttons[data-count="3"] {
+	--cce-bubble-gap: 24px;
+}
+
+.cce-buttons[data-count="2"] {
+	--cce-bubble-gap: 24px;
+}
+
+.cce-buttons[data-count="1"] {
+	--cce-bubble-gap: 0;
+}
+
+.cce-button-item {
+	position: relative;
+	flex: none;
+	width: var(--cce-bubble, 38px);
+	height: var(--cce-bubble, 38px);
+}
+
+.cce-button-drag > svg {
+	width: 18px;
+	height: 18px;
+}
+
+.cce-button-drag {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: var(--cce-item-bg);
+	border: 1px solid var(--cce-item-border);
+	box-shadow: inset 0 1px 0 var(--cce-item-highlight);
+	color: var(--cce-icon);
+}
+
+/* ── Sliders: stacked rows with a static track ── */
+.cce-sliders {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.cce-slider-item {
+	position: relative;
+	height: 32px;
+}
+
+.cce-slider-drag {
+	height: 100%;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 12px 0 10px;
+	border-radius: 12px;
+	background: var(--cce-item-bg);
+	border: 1px solid var(--cce-item-border);
+	box-shadow: inset 0 1px 0 var(--cce-item-highlight);
+}
+
+.cce-slider-label {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 88px;
+	min-width: 0;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	line-height: 1.2;
+	color: var(--cce-text);
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+.cce-slider-label > svg {
+	flex: none;
+	color: var(--cce-icon);
+	transition: color 0.18s var(--cce-ease);
+}
+
+.cce-slider-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.cce-slider-track {
+	flex: 1;
+	min-width: 0;
+	height: 6px;
+	display: block;
+	border-radius: 999px;
+	background: var(--cce-track);
+	overflow: hidden;
+}
+
+.cce-slider-fill {
+	display: block;
+	width: 60%;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--bloom-text, #ffffff);
+	opacity: 0.88;
+}
+
+/* ── Drag, hover and press feedback ── */
+.cce-drag-area {
+	cursor: grab;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		scale 0.18s var(--cce-ease),
+		background-color 0.18s var(--cce-ease),
+		border-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease),
+		box-shadow 0.18s var(--cce-ease),
+		opacity 0.18s var(--cce-ease);
+}
+
+.cce-tile-item:hover .cce-drag-area,
+.cce-button-item:hover .cce-drag-area,
+.cce-slider-item:hover .cce-drag-area {
+	background: var(--cce-item-bg-hover);
+	border-color: var(--cce-item-border-hover);
+}
+
+.cce-tile-item:hover .cce-tile-drag > svg,
+.cce-button-item:hover .cce-button-drag,
+.cce-slider-item:hover .cce-slider-label > svg {
+	color: var(--cce-text);
+}
+
+.cce-drag-area:active {
+	scale: 0.98;
+}
+
+.cce-button-drag:active {
+	scale: 0.94;
+}
+
+.cce-tile-item.cce-dragging,
+.cce-button-item.cce-dragging,
+.cce-slider-item.cce-dragging {
+	z-index: 30;
+}
+
+.cce-tile-item.cce-dragging .cce-drag-area,
+.cce-button-item.cce-dragging .cce-drag-area,
+.cce-slider-item.cce-dragging .cce-drag-area {
+	scale: 1.04;
+	opacity: 0.92;
+	cursor: grabbing;
+	background: var(--cce-item-bg-active);
+	border-color: var(--cce-item-border-hover);
+	box-shadow:
+		var(--cce-lift-shadow),
+		inset 0 1px 0 var(--cce-item-highlight);
+}
+
+/* ── Remove badge: glassy corner circle, shown on hover/focus ── */
+.cce-remove {
+	position: absolute;
+	top: -4px;
+	right: -4px;
+	z-index: 2;
+	width: 17px;
+	height: 17px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	border: 1px solid var(--cce-badge-border);
+	background: var(--cce-badge-bg);
+	color: #ffffff;
+	cursor: pointer;
+	box-shadow:
+		0 2px 6px rgba(0, 0, 0, 0.35),
+		inset 0 1px 0 rgba(255, 255, 255, 0.14);
+	opacity: 0;
+	scale: 0.55;
+	pointer-events: none;
+	transition:
+		opacity 0.16s var(--cce-ease),
+		scale 0.16s var(--cce-ease),
+		background-color 0.16s var(--cce-ease),
+		border-color 0.16s var(--cce-ease);
+}
+
+.cce-remove::after {
+	content: "";
+	position: absolute;
+	inset: -3px;
+	border-radius: 50%;
+}
+
+.cce-remove svg {
+	flex: none;
+}
+
+.cce-slider-item .cce-remove {
+	right: -2px;
+}
+
+/* Pills curve at the corners, so the tile remove badge sits inside its right end. */
+.cce-tile-item .cce-remove {
+	top: calc(50% - 8.5px);
+	right: 5px;
+}
+
+.cce-tile-item:hover .cce-remove,
+.cce-tile-item:focus-within .cce-remove,
+.cce-button-item:hover .cce-remove,
+.cce-button-item:focus-within .cce-remove,
+.cce-slider-item:hover .cce-remove,
+.cce-slider-item:focus-within .cce-remove {
+	opacity: 1;
+	scale: 1;
+	pointer-events: auto;
+}
+
+.cce-remove:hover {
+	background: var(--cce-danger-bg);
+	border-color: rgba(255, 255, 255, 0.3);
+}
+
+.cce-tile-item .cce-remove:active,
+.cce-button-item .cce-remove:active,
+.cce-slider-item .cce-remove:active {
+	scale: 0.86;
+}
+
+.cce-tile-item.cce-dragging .cce-remove,
+.cce-button-item.cce-dragging .cce-remove,
+.cce-slider-item.cce-dragging .cce-remove {
+	opacity: 0;
+	scale: 0.55;
+	pointer-events: none;
+}
+
+/* ── Add placeholders (dashed) ── */
+.cce-add {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 0 10px;
+	border: 1px dashed var(--cce-dash);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--cce-muted);
+	font-family: inherit;
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	line-height: 1.2;
+	cursor: pointer;
+	transition:
+		background-color 0.18s var(--cce-ease),
+		border-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease),
+		opacity 0.18s var(--cce-ease);
+}
+
+.cce-add:hover:not(:disabled) {
+	background: var(--cce-item-bg);
+	border-color: var(--cce-icon);
+	color: var(--cce-text);
+}
+
+.cce-add:active:not(:disabled) {
+	scale: 0.98;
+}
+
+.cce-add:disabled {
+	opacity: 0.38;
+	cursor: default;
+}
+
+.cce-add span {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.cce-add-tile {
+	flex: 0 0 100%;
+	width: 100%;
+	height: 34px;
+}
+
+.cce-add-button {
+	flex: none;
+	width: 38px;
+	height: 38px;
+	padding: 0;
+	border-radius: 50%;
+}
+
+.cce-add-slider {
+	width: 100%;
+	height: 32px;
+	justify-content: flex-start;
+	padding: 0 12px 0 11px;
+	border-radius: 12px;
+}
+
+/* ── Library sub-view ── */
+.cce-library-group {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 4px;
+	border-radius: 16px;
+	background: var(--cce-card-bg);
+	border: 1px solid var(--cce-card-border);
+	box-shadow:
+		inset 0 1px 0 var(--cce-card-highlight),
+		var(--cce-card-shadow);
+}
+
+.cce-library-row {
+	position: relative;
+	flex: none;
+	width: 100%;
+	height: 42px;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 10px 0 6px;
+	border: none;
+	border-radius: 12px;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition:
+		background-color 0.18s var(--cce-ease),
+		scale 0.18s var(--cce-ease),
+		opacity 0.18s var(--cce-ease);
+}
+
+/* Hairline separators inset to the label edge, hidden around the active row. */
+.cce-library-row + .cce-library-row::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 46px;
+	right: 10px;
+	height: 1px;
+	background: var(--cce-card-border);
+	pointer-events: none;
+	transition: opacity 0.18s var(--cce-ease);
+}
+
+.cce-library-row:not(:disabled):hover,
+.cce-library-row:not(:disabled):active {
+	background: var(--cce-item-bg-hover);
+}
+
+.cce-library-row:not(:disabled):hover::before,
+.cce-library-row:not(:disabled):hover + .cce-library-row::before,
+.cce-library-row:focus-visible::before,
+.cce-library-row:focus-visible + .cce-library-row::before {
+	opacity: 0;
+}
+
+.cce-library-row:active:not(:disabled) {
+	scale: 0.985;
+	background: var(--cce-item-bg-active);
+}
+
+.cc-editor .cce-library-row:focus-visible {
+	outline-offset: -2px;
+}
+
+.cce-library-row:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.cce-library-icon {
+	flex: none;
+	width: 30px;
+	height: 30px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 9px;
+	background: var(--cce-icon-bg);
+	border: 1px solid var(--cce-item-border);
+	box-shadow: inset 0 1px 0 var(--cce-item-highlight);
+	color: var(--cce-icon);
+	transition:
+		background-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease);
+}
+
+.cce-library-name {
+	flex: 1;
+	min-width: 0;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+	color: var(--cce-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.cce-library-plus {
+	flex: none;
+	width: 24px;
+	height: 24px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: var(--cce-item-bg);
+	border: 1px solid var(--cce-item-border);
+	color: var(--cce-muted);
+	transition:
+		background-color 0.18s var(--cce-ease),
+		border-color 0.18s var(--cce-ease),
+		color 0.18s var(--cce-ease);
+}
+
+.cce-library-row:hover:not(:disabled) .cce-library-icon {
+	background: var(--cce-icon-bg-hover);
+	color: var(--cce-text);
+}
+
+.cce-library-row:hover:not(:disabled) .cce-library-plus {
+	background: var(--bloom-text, #ffffff);
+	border-color: transparent;
+	color: var(--bloom-bg-expanded, #000000);
+}
+
+.cce-note {
+	flex: none;
+	padding: 7px 10px;
+	border-radius: 10px;
+	background: var(--cce-card-bg);
+	border: 1px solid var(--cce-card-border);
+	box-shadow: inset 0 1px 0 var(--cce-card-highlight);
+	color: var(--cce-muted);
+	font-size: 10px;
+	font-weight: 500;
+	line-height: 1.35;
+	letter-spacing: -0.005em;
+	text-align: center;
+}
+
+.cce-library-empty {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 9px;
+	padding: 16px;
+	text-align: center;
+	color: var(--cce-muted);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: -0.005em;
+}
+
+.cce-library-empty-icon {
+	width: 36px;
+	height: 36px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 50%;
+	background: var(--cce-card-bg);
+	border: 1px solid var(--cce-card-border);
+	box-shadow: inset 0 1px 0 var(--cce-card-highlight);
+	color: var(--cce-muted);
+}
+
+@media (hover: none) {
+	.cce-remove {
+		opacity: 1;
+		scale: 1;
+		pointer-events: auto;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cce-view {
+		animation: none;
+	}
+
+	.cc-editor *,
+	.cc-editor *::before,
+	.cc-editor *::after {
+		animation-duration: 0.001ms !important;
+		transition-duration: 0.001ms !important;
+	}
+
+	.cce-tile-item.cce-dragging .cce-drag-area,
+	.cce-button-item.cce-dragging .cce-drag-area,
+	.cce-slider-item.cce-dragging .cce-drag-area {
+		scale: 1;
+	}
+}

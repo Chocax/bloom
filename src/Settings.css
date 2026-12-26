@@ -334,14 +334,51 @@ body {
 
 .feature-preview-stage {
 	position: relative;
+	isolation: isolate;
 	height: 150px;
 	display: flex;
 	justify-content: center;
 	align-items: flex-start;
 	overflow: hidden;
 	border: 1px solid rgba(255, 255, 255, 0.09);
+	border-top: 0;
 	border-radius: 10px;
-	background: color-mix(in srgb, var(--bloom-bg, #101015) 38%, #20232d);
+	background: #20232d;
+}
+
+.feature-preview-backdrop {
+	position: absolute;
+	inset: 0;
+	z-index: -2;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center top;
+	pointer-events: none;
+	user-select: none;
+	filter: saturate(1.06) brightness(0.84);
+}
+
+.feature-preview-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	background: linear-gradient(
+		180deg,
+		rgba(0, 0, 0, 0.04) 0%,
+		rgba(0, 0, 0, 0.16) 55%,
+		rgba(0, 0, 0, 0.4) 100%
+	);
+	pointer-events: none;
+}
+
+.feature-preview-stage.real-dock .feature-preview-backdrop {
+	object-position: center bottom;
+}
+
+.feature-preview-stage.real-overlays .feature-preview-backdrop,
+.feature-preview-stage.real-appearance .feature-preview-backdrop {
+	object-position: center 35%;
 }
 
 .feature-preview-stage:has(.settings-preview-player) { height: 190px; }
@@ -1480,6 +1517,74 @@ input:checked + .slider:before {
 .widget-pill-btn--x:hover {
 	background: rgba(239, 68, 68, 0.25);
 	color: #ef4444;
+}
+
+button.widget-pill--available {
+	font-family: inherit;
+	cursor: pointer;
+}
+
+button.widget-pill--available:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+/* Command Center layout editor */
+.command-center-config {
+	margin-bottom: 12px;
+}
+
+.command-center-config-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.widget-config-pool-label {
+	margin-bottom: 6px;
+	font-size: 10px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.35));
+}
+
+.widget-pill-btn:disabled {
+	opacity: 0.3;
+	cursor: default;
+}
+
+.widget-pill-btn:disabled:hover {
+	background: transparent;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.2));
+}
+
+.command-center-config-hint {
+	margin: 8px 14px 6px;
+	font-size: 11px;
+	line-height: 1.4;
+	color: var(--text-muted);
+}
+
+.command-center-config-reset {
+	align-self: flex-start;
+	padding: 5px 10px;
+	border: 1px solid var(--bloom-border, rgba(255, 255, 255, 0.12));
+	border-radius: 7px;
+	background: var(--bloom-group-bg, rgba(255, 255, 255, 0.06));
+	color: var(--bloom-text, rgba(255, 255, 255, 0.85));
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease;
+}
+
+.command-center-config-reset:hover {
+	background: var(--bloom-border, rgba(255, 255, 255, 0.12));
+	color: var(--text-color, white);
 }
 
 

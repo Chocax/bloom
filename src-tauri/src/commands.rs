@@ -1280,6 +1280,13 @@ pub async fn focus_app_windows(app: AppHandle, hwnds: Vec<isize>) {
     .unwrap_or_default();
 }
 
+/// The resolved-icon cache in the config folder. Version 2 dropped icons
+/// resolved before windows' own and relaunch icons took precedence over their
+/// class icon, which had cached helper programs' icons (VSCodium's for
+/// Windhawk) for good.
+const ICON_CACHE_FILE: &str = "icons_cache_v2.json";
+const OLD_ICON_CACHE_FILES: &[&str] = &["icons_cache.json"];
+
 fn get_cache_key(path: &str, name: Option<&str>) -> String {
     let path_lc = path.to_lowercase();
     let name_lc = name.map(|n| n.to_lowercase()).unwrap_or_default();
@@ -1415,6 +1422,105 @@ pub(crate) fn shell_app_name(aumid: &str) -> Option<String> {
 /// Resolves the icon of a shell application id (Store/UWP/packaged PWA) through
 /// `shell:AppsFolder`. `SHGetFileInfoW` cannot handle these; `IShellItemImageFactory` can.
 fn icon_from_aumid(aumid: &str) -> Option<String> {
+    let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
+    if id.is_empty() {
+        return None;
+    }
+    shell_item_icon(&format!("shell:AppsFolder\\{}", id), false)
+}
+
+/// Size of a 32-bit bitmap and the box around its pixels that have any opacity,
+/// as `(width, height, [left, top, right, bottom])` with an inclusive box.
+/// `None` when the bitmap can't be read or is fully transparent.
+unsafe fn opaque_bounds(
+    hbitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+) -> Option<(i32, i32, [i32; 4])> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
+
+    let mut bitmap = BITMAP::default();
+    if GetObjectW(
+        hbitmap.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bitmap as *mut BITMAP as *mut _),
+    ) == 0
+    {
+        return None;
+    }
+    let (width, height) = (bitmap.bmWidth, bitmap.bmHeight.abs());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let dc = CreateCompatibleDC(None);
+    let rows = GetDIBits(
+        dc,
+        hbitmap,
+        0,
+        height as u32,
+        Some(pixels.as_mut_ptr() as *mut _),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    let _ = DeleteDC(dc);
+    if rows == 0 {
+        return None;
+    }
+
+    let (mut left, mut top, mut right, mut bottom) = (width, height, -1, -1);
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[((y * width + x) * 4 + 3) as usize] != 0 {
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if right < 0 {
+        return None;
+    }
+    Some((width, height, [left, top, right, bottom]))
+}
+
+/// The smallest standard icon size whose square, centered in a `width` x
+/// `height` bitmap, holds the whole inclusive `bounds` box. `None` when only the
+/// full bitmap does.
+fn centered_icon_size(width: i32, height: i32, bounds: [i32; 4]) -> Option<i32> {
+    let [left, top, right, bottom] = bounds;
+    [16, 20, 24, 32, 40, 48, 64, 72, 96, 128]
+        .into_iter()
+        .find(|&size| {
+            let (x, y) = ((width - size) / 2, (height - size) / 2);
+            size < width.min(height)
+                && left >= x
+                && top >= y
+                && right < x + size
+                && bottom < y + size
+        })
+}
+
+/// Renders a shell item's icon (an app id or a file path) at 256x256 through
+/// `IShellItemImageFactory`. With `trim_small`, a file whose largest icon is
+/// smaller comes back as just that icon: the shell draws it in the middle of
+/// the 256 px canvas, which would otherwise show up as a dot in the dock.
+fn shell_item_icon(parsing_name: &str, trim_small: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::UI::Shell::{
@@ -1422,12 +1528,6 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
             SIIGBF_ICONONLY,
         };
 
-        let id = aumid.trim().trim_start_matches("shell:AppsFolder\\");
-        if id.is_empty() {
-            return None;
-        }
-
-        let parsing_name = format!("shell:AppsFolder\\{}", id);
         let wide: Vec<u16> = parsing_name
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -1443,8 +1543,21 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
         if hbitmap.0.is_null() {
             return None;
         }
+        let region = if trim_small {
+            let Some((width, height, bounds)) = opaque_bounds(hbitmap) else {
+                let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
+                return None;
+            };
+            centered_icon_size(width, height, bounds)
+                .map(|size| ((width - size) / 2, (height - size) / 2, size))
+        } else {
+            None
+        };
 
-        let result = crate::utils::hbitmap_to_base64(hbitmap);
+        let result = match region {
+            Some((x, y, size)) => crate::utils::hbitmap_region_to_base64(hbitmap, x, y, size, size),
+            None => crate::utils::hbitmap_to_base64(hbitmap),
+        };
         let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbitmap.into());
         result
     }
@@ -1816,7 +1929,7 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
         let last = LAST_ICON_SAVE_REQUEST.load(Ordering::Relaxed);
         if now == last || crate::utils::get_now_ms() - last >= 950 {
             if let Ok(dir) = app.path().app_config_dir() {
-                let cache_path = dir.join("icons_cache.json");
+                let cache_path = dir.join(ICON_CACHE_FILE);
                 if let Some(c) = crate::state::ICON_CACHE.get() {
                     let snapshot = if let Ok(lock) = c.lock() {
                         serde_json::to_string(&*lock).unwrap_or_default()
@@ -1835,16 +1948,72 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
     });
 }
 
+/// The icon a window shows for itself, in the order the taskbar uses: the
+/// window's own icon, which apps set per window, before the generic icon of its
+/// window class.
+unsafe fn window_icon(hwnd: HWND) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, HICON, ICON_BIG, ICON_SMALL2,
+        SMTO_ABORTIFHUNG, WM_GETICON,
+    };
+
+    let own_icon = |kind: u32| {
+        let mut res = 0usize;
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_GETICON,
+            windows::Win32::Foundation::WPARAM(kind as usize),
+            windows::Win32::Foundation::LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            250,
+            Some(&mut res),
+        );
+        HICON(res as *mut _)
+    };
+    let mut h_icon = own_icon(ICON_BIG);
+    if h_icon.is_invalid() {
+        h_icon = HICON(GetClassLongPtrW(hwnd, GCLP_HICON) as *mut _);
+    }
+    if h_icon.is_invalid() {
+        h_icon = own_icon(ICON_SMALL2);
+    }
+
+    if h_icon.is_invalid() {
+        None
+    } else {
+        icon_to_base64(h_icon)
+    }
+}
+
+/// Whether an executable is a runtime that hosts other apps' windows, so its
+/// file icon (the Java cup) isn't the app's.
+fn is_app_runtime(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    ["java.exe", "javaw.exe", "python.exe", "pythonw.exe"]
+        .iter()
+        .any(|runtime| name.eq_ignore_ascii_case(runtime))
+}
+
 #[tauri::command]
 pub async fn get_app_icon(
     app: AppHandle,
     path: String,
     name: Option<String>,
     hwnd: Option<isize>,
+    large: Option<bool>,
 ) -> Result<Option<String>, String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let cache_key = get_cache_key(&path, name.as_deref());
+    // Only the dock asks for 256 px file icons; the tray popup and other lists
+    // keep the shell's 32 px icon, which every app provides. The two are cached
+    // separately because the same exe can show in both.
+    let large = large.unwrap_or(false);
+    let memo_key = if large {
+        format!("{cache_key}|256")
+    } else {
+        cache_key.clone()
+    };
 
     // Strategy 0: Check for custom icon first
     let custom_icons_dir = cache_dir.join("custom_icons");
@@ -1858,6 +2027,9 @@ pub async fn get_app_icon(
     }
 
     let cache = ICON_CACHE.get_or_init(|| {
+        for old in OLD_ICON_CACHE_FILES {
+            let _ = std::fs::remove_file(cache_dir.join(old));
+        }
         let mut map = std::collections::HashMap::new();
         if let Ok(content) = std::fs::read_to_string(&cache_path) {
             if let Ok(existing) =
@@ -1871,7 +2043,7 @@ pub async fn get_app_icon(
 
     // Strategy 1: Check persistent in-memory cache
     if let Ok(c) = cache.lock() {
-        if let Some(icon) = c.get(&cache_key) {
+        if let Some(icon) = c.get(&memo_key) {
             return Ok(Some(icon.clone()));
         }
     }
@@ -1927,7 +2099,7 @@ pub async fn get_app_icon(
 
         if let Some(base64) = result {
             if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+                c.insert(memo_key.clone(), base64.clone());
             }
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
@@ -1941,10 +2113,6 @@ pub async fn get_app_icon(
             use windows::Win32::System::Com::{
                 CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
             };
-            use windows::Win32::UI::WindowsAndMessaging::{
-                GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, ICON_BIG, SMTO_ABORTIFHUNG,
-                WM_GETICON,
-            };
 
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
@@ -1954,44 +2122,32 @@ pub async fn get_app_icon(
             if is_browser_host_process(&path_owned) {
                 if let Some(icon) = pwa_icon_for_window(HWND(h as *mut _), &path_owned) {
                     CoUninitialize();
-                    return Some(icon);
+                    return Some((icon, true));
                 }
             }
 
             let h_hwnd = HWND(h as *mut _);
 
-            let mut h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                h_hwnd, GCLP_HICON,
-            )
-                as *mut _);
-            if h_icon.is_invalid() {
-                h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(
-                    h_hwnd,
-                    windows::Win32::UI::WindowsAndMessaging::GCL_HICON,
-                )
-                    as *mut _);
+            // The icon the window names for the taskbar comes first: apps whose
+            // window belongs to a helper process (Windhawk runs in VSCodium.exe)
+            // set it to their own icon, while the window class carries the
+            // helper's.
+            if let Some(icon) = crate::utils::get_window_relaunch_icon(h_hwnd)
+                .and_then(|location| crate::utils::icon_location_to_base64(&location))
+            {
+                CoUninitialize();
+                return Some((icon, true));
             }
 
-            if h_icon.is_invalid() {
-                let mut res = 0usize;
-                let _ = SendMessageTimeoutW(
-                    h_hwnd,
-                    WM_GETICON,
-                    windows::Win32::Foundation::WPARAM(ICON_BIG as usize),
-                    windows::Win32::Foundation::LPARAM(0),
-                    SMTO_ABORTIFHUNG,
-                    250,
-                    Some(&mut res),
-                );
-                if res != 0 {
-                    h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _);
-                }
-            }
-
-            let res = if !h_icon.is_invalid() {
-                icon_to_base64(h_icon)
-            } else {
+            // The window icon is usually 32 px, so dock requests try the 256 px
+            // file icon first and use this one as a fallback in Strategy 4. A
+            // runtime's own icon says nothing about the app it runs, so there
+            // the window icon stays first; it isn't cached under the runtime's
+            // 256 px key, which every app it runs shares.
+            let res = if large && !is_app_runtime(&path_owned) {
                 None
+            } else {
+                window_icon(h_hwnd).map(|icon| (icon, !large))
             };
 
             CoUninitialize();
@@ -2000,18 +2156,20 @@ pub async fn get_app_icon(
         .await
         .unwrap_or(None);
 
-        if let Some(base64) = result {
-            if let Ok(mut c) = cache.lock() {
-                c.insert(cache_key.clone(), base64.clone());
+        if let Some((base64, cacheable)) = result {
+            if cacheable {
+                if let Ok(mut c) = cache.lock() {
+                    c.insert(memo_key.clone(), base64.clone());
+                }
+                schedule_icon_cache_save(app);
             }
-            schedule_icon_cache_save(app);
             return Ok(Some(base64));
         }
     }
 
     // Strategy 4: Extract icon from file path
     let path_clone = path.clone();
-    let ck_clone = cache_key.clone();
+    let ck_clone = memo_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
@@ -2053,6 +2211,23 @@ pub async fn get_app_icon(
                 }
             }
 
+            // A 256 px icon stays sharp when the dock is scaled above 100%;
+            // SHGetFileInfoW's large icon is only 32x32 and stays as the fallback.
+            if large && icon_data.is_none() {
+                icon_data = shell_item_icon(&actual_path, true);
+            }
+
+            // Without a file icon of its own, a running app keeps its window icon,
+            // as outside the dock. It belongs to that window, so it isn't cached
+            // under the path's 256 px key.
+            let mut cache_result = true;
+            if large && icon_data.is_none() {
+                if let Some(h) = hwnd {
+                    icon_data = window_icon(HWND(h as *mut _));
+                    cache_result = icon_data.is_none();
+                }
+            }
+
             if icon_data.is_none() {
                 let mut shfi: SHFILEINFOW = std::mem::zeroed();
                 let path_u16: Vec<u16> = actual_path
@@ -2074,8 +2249,10 @@ pub async fn get_app_icon(
             }
 
             if let Some(ref base64) = icon_data {
-                if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
-                    lock.insert(ck_clone, base64.clone());
+                if cache_result {
+                    if let Ok(mut lock) = ICON_CACHE.get().unwrap().lock() {
+                        lock.insert(ck_clone, base64.clone());
+                    }
                 }
             }
             icon_data
@@ -2143,6 +2320,14 @@ fn web_app_id_for_pin(path: &str, name: &str, installed: &[AppInfo]) -> Option<S
 /// scan emits `installed-apps-updated`, then saves the corrected list. Names
 /// that differ from the file name are kept as they are.
 fn refresh_pinned_names(mut apps: Vec<AppInfo>) -> Vec<AppInfo> {
+    // A Windows program that only starts a Store app (notepad.exe on
+    // Windows 11) is pinned as that app, so its window matches the pin.
+    for app in &mut apps {
+        if let Some(id) = crate::utils::packaged_app_for_program(&app.path) {
+            app.path = id;
+            app.executable = None;
+        }
+    }
     // A web app pinned from its running window was saved as its browser
     // (chrome.exe), so it launched the browser and showed its icon; it gets
     // the installed web app's id instead.
@@ -2182,15 +2367,65 @@ pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo>
         .app_config_dir()
         .unwrap_or_default()
         .join("pinned_apps.json");
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            return if raw == Some(true) {
-                apps
-            } else {
-                refresh_pinned_apps(apps).await.unwrap_or_default()
-            };
+    let apps = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<Vec<AppInfo>>(&content).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            taskbar_pins_for_new_user(&app, &path).await
         }
+        Err(_) => None,
+    };
+    if let Some(apps) = apps {
+        return if raw == Some(true) {
+            apps
+        } else {
+            refresh_pinned_apps(apps).await.unwrap_or_default()
+        };
     }
+    default_pinned_apps()
+}
+
+/// A new installation's dock starts with the apps pinned to the taskbar,
+/// saved once so later taskbar changes don't move it. Existing installations
+/// keep the dock they had, and a taskbar with no readable pins gets the
+/// default dock.
+async fn taskbar_pins_for_new_user(
+    app: &AppHandle,
+    path: &std::path::Path,
+) -> Option<Vec<AppInfo>> {
+    if crate::onboarding::get_onboarding_completed(app.clone()).unwrap_or(true) {
+        return None;
+    }
+    let shortcut_folder = path.with_file_name("pinned shortcuts");
+    let pins = tauri::async_runtime::spawn_blocking(move || unsafe {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let pins = crate::taskbar_pins::read(&shortcut_folder);
+        if initialized {
+            CoUninitialize();
+        }
+        pins
+    })
+    .await
+    .ok()
+    .filter(|pins| !pins.is_empty())?;
+
+    let _guard = PINNED_FILE_LOCK.lock().ok()?;
+    // The dock and the settings preview can both get here first.
+    if let Ok(content) = std::fs::read_to_string(path) {
+        return serde_json::from_str(&content).ok();
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let content = serde_json::to_string(&pins).ok()?;
+    crate::utils::atomic_write_file(path, content.as_bytes()).ok()?;
+    crate::diagnostics::record("dock", &format!("source=taskbar-pins count={}", pins.len()));
+    Some(pins)
+}
+
+fn default_pinned_apps() -> Vec<AppInfo> {
     vec![
         AppInfo {
             name: "File Explorer".into(),
@@ -2234,7 +2469,7 @@ pub async fn load_pinned_apps(app: AppHandle, raw: Option<bool>) -> Vec<AppInfo>
 #[tauri::command]
 pub async fn clear_icon_cache(app: AppHandle) -> Result<(), String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
+    let cache_path = cache_dir.join(ICON_CACHE_FILE);
     let _ = std::fs::remove_file(&cache_path);
     if let Some(c) = ICON_CACHE.get() {
         if let Ok(mut lock) = c.lock() {
@@ -3094,8 +3329,14 @@ pub fn set_volume(volume: f32) {
     }
 }
 
-/// Full path of a running process, or `None` when it can't be opened.
+/// Full path of a running process. A process this user can't open (one
+/// running elevated or as a service, such as NVIDIA's tray host, #476) is
+/// looked up in the system's process list instead. `None` when neither works.
 pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
+    opened_process_image_path(pid).or_else(|| listed_process_image_path(pid))
+}
+
+unsafe fn opened_process_image_path(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -3114,6 +3355,109 @@ pub(crate) unsafe fn process_image_path(pid: u32) -> Option<String> {
     let _ = CloseHandle(handle);
     res.ok()?;
     Some(String::from_utf16_lossy(&buf[..size as usize]))
+}
+
+/// A process's image path from the system's process list
+/// (`SystemProcessIdInformation`), which needs no handle to the process. The
+/// kernel names the file by its device (`\Device\HarddiskVolume3\...`);
+/// that is mapped back to a drive letter.
+unsafe fn listed_process_image_path(pid: u32) -> Option<String> {
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS,
+    };
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+    #[repr(C)]
+    struct SystemProcessIdInformation {
+        process_id: usize,
+        image_name: UnicodeString,
+    }
+    const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+
+    if pid == 0 {
+        return None;
+    }
+    // The longest path a UNICODE_STRING can hold.
+    let mut buffer = vec![0u16; (u16::MAX / 2) as usize];
+    let mut info = SystemProcessIdInformation {
+        process_id: pid as usize,
+        image_name: UnicodeString {
+            length: 0,
+            maximum_length: (buffer.len() * 2) as u16,
+            buffer: buffer.as_mut_ptr(),
+        },
+    };
+    let status = NtQuerySystemInformation(
+        SYSTEM_PROCESS_ID_INFORMATION,
+        &mut info as *mut SystemProcessIdInformation as *mut std::ffi::c_void,
+        std::mem::size_of::<SystemProcessIdInformation>() as u32,
+        std::ptr::null_mut(),
+    );
+    if status.is_err() || info.image_name.length == 0 {
+        return None;
+    }
+    let nt_path = String::from_utf16_lossy(&buffer[..info.image_name.length as usize / 2]);
+    // Tray polls look up every window, so the drive map is reused briefly.
+    type DriveMap = Vec<(String, String)>;
+    static DEVICES: std::sync::Mutex<Option<(std::time::Instant, DriveMap)>> =
+        std::sync::Mutex::new(None);
+    let mut cached = DEVICES.lock().ok()?;
+    if cached
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(10))
+    {
+        *cached = Some((std::time::Instant::now(), dos_devices()));
+    }
+    dos_path_from_device_path(&nt_path, &cached.as_ref()?.1)
+}
+
+/// Each drive letter with the device it maps to (`C:` → `\Device\HarddiskVolume3`).
+unsafe fn dos_devices() -> Vec<(String, String)> {
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let mut devices = Vec::new();
+    let mut target = vec![0u16; 1024];
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        let wide: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
+        let len = QueryDosDeviceW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut target));
+        if len == 0 {
+            continue;
+        }
+        // The first of the NUL-separated targets is the current one.
+        let first = target[..len as usize]
+            .split(|&c| c == 0)
+            .next()
+            .unwrap_or_default();
+        if !first.is_empty() {
+            devices.push((drive, String::from_utf16_lossy(first)));
+        }
+    }
+    devices
+}
+
+/// A kernel device path as a Win32 path, given the drive letters' devices.
+/// Network paths (`\Device\Mup\server\share`) become UNC paths.
+fn dos_path_from_device_path(nt_path: &str, devices: &[(String, String)]) -> Option<String> {
+    let starts_with = |path: &str, prefix: &str| {
+        path.as_bytes().get(prefix.len()) == Some(&b'\\')
+            && path
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    for (drive, device) in devices {
+        if starts_with(nt_path, device) {
+            return Some(format!("{drive}{}", &nt_path[device.len()..]));
+        }
+    }
+    if starts_with(nt_path, "\\Device\\Mup") {
+        return Some(format!("\\{}", &nt_path["\\Device\\Mup".len()..]));
+    }
+    None
 }
 
 /// The name an app goes by in the Start menu, from the installed-apps scan:
@@ -4430,6 +4774,44 @@ mod start_icon_tests {
 }
 
 #[cfg(test)]
+mod app_runtime_tests {
+    use super::is_app_runtime;
+
+    #[test]
+    fn matches_runtimes_by_file_name() {
+        assert!(is_app_runtime(r"C:\Program Files\Java\bin\javaw.exe"));
+        assert!(is_app_runtime(r"C:\Python\PYTHONW.EXE"));
+        assert!(!is_app_runtime(r"C:\Java\launcher.exe"));
+        assert!(!is_app_runtime(r"C:\apps\notjavaw.exe"));
+    }
+}
+
+#[cfg(test)]
+mod centered_icon_size_tests {
+    use super::centered_icon_size;
+
+    #[test]
+    fn keeps_a_full_size_icon_whole() {
+        assert_eq!(centered_icon_size(256, 256, [8, 8, 247, 247]), None);
+        assert_eq!(centered_icon_size(256, 256, [0, 0, 255, 255]), None);
+    }
+
+    #[test]
+    fn finds_a_small_icon_drawn_in_the_middle() {
+        // A 32 px icon centered on 256 px starts at 112.
+        assert_eq!(centered_icon_size(256, 256, [112, 112, 143, 143]), Some(32));
+        // Its own transparent margin doesn't change the square.
+        assert_eq!(centered_icon_size(256, 256, [115, 113, 140, 142]), Some(32));
+        assert_eq!(centered_icon_size(256, 256, [64, 64, 191, 191]), Some(128));
+    }
+
+    #[test]
+    fn uses_the_next_size_when_the_box_is_off_center() {
+        assert_eq!(centered_icon_size(256, 256, [111, 112, 143, 143]), Some(40));
+    }
+}
+
+#[cfg(test)]
 mod settings_import_tests {
     use super::{read_settings_import, MAX_SETTINGS_IMPORT_BYTES};
     use std::io::{Cursor, Read};
@@ -4914,5 +5296,49 @@ mod preview_title_tests {
     fn falls_back_to_the_app_name_for_untitled_windows() {
         assert_eq!(preview_title("", "Microsoft Word"), "Microsoft Word");
         assert_eq!(preview_title("   ", "Microsoft Word"), "Microsoft Word");
+    }
+}
+
+#[cfg(test)]
+mod process_path_tests {
+    use super::{dos_path_from_device_path, listed_process_image_path};
+
+    #[test]
+    fn maps_a_device_path_to_its_drive() {
+        let devices = vec![
+            ("C:".to_string(), r"\Device\HarddiskVolume3".to_string()),
+            ("D:".to_string(), r"\Device\HarddiskVolume12".to_string()),
+        ];
+        assert_eq!(
+            dos_path_from_device_path(
+                r"\Device\HarddiskVolume3\Windows\System32\DriverStore\NVDisplay.Container.exe",
+                &devices
+            ),
+            Some(r"C:\Windows\System32\DriverStore\NVDisplay.Container.exe".into())
+        );
+        // Volume3 must not claim Volume12's paths.
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume12\Games\game.exe", &devices),
+            Some(r"D:\Games\game.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\Mup\server\share\app.exe", &devices),
+            Some(r"\\server\share\app.exe".into())
+        );
+        assert_eq!(
+            dos_path_from_device_path(r"\Device\HarddiskVolume9\ü.exe", &devices),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_a_process_path_without_opening_it() {
+        let own = std::env::current_exe().unwrap();
+        let listed = unsafe { listed_process_image_path(std::process::id()) }.unwrap();
+        assert!(
+            listed.eq_ignore_ascii_case(&own.to_string_lossy()),
+            "{listed} != {}",
+            own.display()
+        );
     }
 }

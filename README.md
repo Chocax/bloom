@@ -1,118 +1,106 @@
 <div align="center">
 
-<img 
-  src="https://github.com/user-attachments/assets/962887ec-636b-4e0f-90eb-0862c0feefca" 
-  width="72"
+<img
+  src="https://github.com/user-attachments/assets/962887ec-636b-4e0f-90eb-0862c0feefca"
+  width="76"
 />
 
 # Bloom
 
 <br/>
 
-<!-- HERO SHOWCASE — full-width cinematic shot or video -->
-<!-- ![Hero](your-hero-url) -->
 <img width="1920" height="1080" alt="Bloom Hero" src="https://github.com/user-attachments/assets/22041f25-a69e-457d-80d9-7dfbfbed2d29" />
 
-<video width="1920" height="1080" src="https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1">
-
 </div>
+
+https://github.com/user-attachments/assets/fa7f949b-d9c3-4a92-b00d-e1132c0f3ff1
+
+<p align="center">
+  <a href="https://github.com/little-systems/bloom/releases/latest"><strong>Download for Windows</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://bloom.sehaz.space">Website</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/little-systems/bloom/releases">Release notes</a>
+</p>
 
 ---
 
 Bloom makes your Windows desktop feel alive.
 
-Every transition is a physics simulation.
-Every element responds to touch.
-Every pixel is in motion.
+Every transition is a physics simulation. Every element responds to touch. Every pixel is in motion.
 
-Your desktop has been asleep for years.
-This wakes it up.
+It's two ideas working as one: **the Island** — a notch at the top of your screen for music, quick controls, calendar, system stats and live activity — and **the Dock** — a taskbar that actually replaces your Windows taskbar instead of hiding inside it.
 
 ---
 
 ## The Island
 
-<!-- SHOWCASE: GIF or short clip — Island expanding, cycling through modes (3-5s) -->
-<!-- ![Island Demo](your-island-gif-url) -->
+<img width="860" alt="Hovering over the Island, opening Command Center, then moving through System, Connected Devices and Calendar" src="docs/screenshots/island.gif" />
 
-<p align="center">
-  <img width="430" height="70" alt="Bloom Island" src="https://github.com/user-attachments/assets/0d723558-9df4-4214-b20e-4a1f97eb1f22" />
-</p>
+A small living notch at the top of your screen. Resting, it's just your clock. Hover and it opens up with the little things you check all day. Click and it blooms into the view you left off on; scroll or swipe to drift between them. Width, height, corners and position all move on their own springs, so nothing snaps or cuts.
 
-A notch at the top of your screen that adapts to what you're doing.
+- **Command Center** — Wi-Fi and Bluetooth (with their networks and devices a click deeper), dock and notch modes, sound output and input switching, and a power menu for lock, sleep, restart and shut down sit alongside quick buttons for Do Not Disturb, energy saver, night light, dark mode, mic mute, keep awake, system tray, notifications and Settings. Volume and brightness sliders are right there too — click the speaker or sun to tuck them down, click again to bring them back. Press and hold a tile to rearrange the Command Center on the spot, or build your own layout in Settings.
+- **Calendar & Timer** — Your month at a glance with a flip-clock focus timer beside it. Pick a preset, hit start, and let the notch keep time while you work.
+- **System** — A quiet, live look at CPU, memory, storage, network and graphics, only while it's open. Turn it on in **Settings → Notch → Panels → System**.
+- **Connected Devices** — Battery and audio details for the things you're wearing or plugged into, and illustrated little hellos when a Bluetooth device, USB drive, webcam or audio gadget connects — even if the notch was hiding.
+- **Live activities & AI agents** — Music, a running timer, your shelf and your coding agents settle in as bubbles beside the notch. Connect Claude Code, Codex or OpenCode and Bloom shows when they're working, when they need you and when they're done.
 
-Scroll or swipe to switch modes.
-Watch it transform.
+### Music
 
-**Music** — album art, track info, playback controls. A visualizer that reacts to five frequency bands with spring physics. It moves when the music plays.
+<img width="860" alt="Sierra Leone by Frank Ocean playing in the Island: a compact notch with visualizer and album art expands into the full music player" src="docs/screenshots/music.gif" />
 
-<!-- SHOWCASE: GIF — music mode reacting to a song -->
-<!-- ![Music Visualizer](your-music-gif-url) -->
+The Island becomes your now-playing bar. Album art, track info, play/pause, skip, seek and volume sit right in the notch, with a visualizer that moves with the song. Click the album art to open the full player, or leave it folded as a little visualizer and album art beside the clock. Classic and compact layouts, ambient glow and compact glow are all yours to tune.
 
-**Command Center** — WiFi, Bluetooth, Do Not Disturb, volume, brightness. Everything you usually dig through settings for.
+### The Shelf
 
-<!-- SHOWCASE: GIF — command center toggling controls -->
-<!-- ![Command Center](your-command-center-gif-url) -->
+<img width="860" alt="Dropping files and a text snippet onto the Island opens the Shelf, then collapses it to a bubble with the item count" src="docs/screenshots/shelf.gif" />
 
-**Status** — Battery, weather. Your desktop, summarized.
+Drop files or selected text onto the notch to keep them close. Images, PDFs, Office documents and other files show real previews, text snippets copy with a click, and anything can be dragged back out. There's room for ten things at a time; they last for the session unless you ask Bloom to remember them.
 
-**Calendar** — A month view with a Pomodoro timer. Focus without switching apps.
+### Volume & brightness HUDs
 
-Each transition is spring-loaded.
-Width, height, border-radius, position — all animate independently.
-It feels mechanical. In a good way.
+Volume and brightness show up as slim cards at the screen edge instead of the same old Windows boxes. Hover the edge to invite them in, drag to adjust, and open the volume card to balance each app on its own. Pick which edge each one uses in **Settings → Overlays**.
 
 ---
 
 ## The Dock
 
-<!-- SHOWCASE: GIF — dock appearing on hover, drag-reorder, window previews -->
-<!-- ![Dock Demo](your-dock-gif-url) -->
+<img width="1090" alt="The Bloom Dock on a wallpaper of framed paintings, showing a window preview card for a Notepad window" src="docs/screenshots/dock.jpg" />
 
-<p align="center">
-  <img width="576" height="102" alt="Bloom Dock" src="https://github.com/user-attachments/assets/96229f0e-1246-4baf-b8ad-3e8f77142a12" />
-</p>
+A taskbar with a pulse. Bloom moves into the taskbar's place on your desktop, so your apps sit right at the bottom edge where they belong — and the real taskbar comes back the moment you leave. Hover an icon for a peek at its windows, drag to rearrange, right-click for the usual menu.
 
-A taskbar that actually moves.
-
-Bloom replaces your native Windows taskbar.
-It sits at the bottom of your screen, always there when you need it.
-
-Drag to reorder.
-Hover for window previews.
-Right-click for context menus.
-
-It's not an overlay.
-It _is_ your taskbar.
-
-<!-- SHOWCASE: GIF — dock hover previews in action -->
-<!-- ![Window Previews](your-preview-gif-url) -->
+- **Feels like home** — Start, pinned and running apps, window previews on hover, right-click menus, middle-click for a new window, and Win+1…9 for your pinned row. A fresh install already knows the apps pinned to your taskbar.
+- **Room to rearrange** — Drag apps to reorder, pull one in from Start, drop a file on its icon to open it there, or hold a file over a running app to bring its window forward. Fixed, Smart and Peek let the Dock settle in how you like; Adaptive stretches it like a proper taskbar while a window is maximized.
+- **Dock extras** — Keep drives, folders and the Recycle Bin tucked beside your apps, on whichever side feels right.
+- **Hidden tray icons** — The icons that usually hide in the corner get a cozy popover of their own, native menus included.
+- **Web apps feel at home** — PWAs and browser apps get their own icon and identity instead of disappearing into the browser.
+- **A dock that's yours** — Icon-only minimalism, a divider when you want one, Task View if you use it, custom icons, and a Start button you can dress up or replace with your own art.
 
 ---
 
-## Under the Hood
+## Make It Yours
 
-<!-- SHOWCASE: Optional — architecture diagram or visual of the 5-window system -->
-<!-- ![Architecture](your-arch-url) -->
+<img width="1100" alt="Bloom Settings opened to the About tab, showing the Bloom logo, wordmark and version over a gallery wallpaper" src="docs/screenshots/settings.jpg" />
 
-A Rust backend that speaks directly to the Windows shell.
+- **Make it feel like yours** — Dark, Light, a custom color or Adaptive Accent, with opacity, saturation, edge shine and rounded screen corners.
+- **Shape your screens** — Choose which views the notch holds, arrange the widgets beside the clock (weather, battery, CPU, RAM, disk, network), build your own Command Center layout, place the HUDs and pick a size that feels right.
+- **A first run that helps** — Setup walks you through the Island, Dock, overlays and preferences with a live preview of your desktop. Replay the tour anytime from **Settings → General**.
+- **Tinker if you want to** — Every option lives in a plain `settings.json`; edits apply live, and Settings can export or import your setup. Keys are documented in [SETTINGS.md](SETTINGS.md).
+- **In your language** — English, Русский, Français, Español, Italiano, Português (Brasil) and Português (Portugal), with English filling in the gaps. Help add more in [TRANSLATING.md](TRANSLATING.md).
 
-Global hooks intercepting keys before Windows sees them.
-WASAPI capturing system audio in real-time.
-COM controlling your media sessions.
-WMI monitoring your hardware.
+---
 
-The whole thing sleeps when you don't need it.
-The audio visualizer pauses when nothing's playing.
-The cursor monitor hides when the dock is gone.
-Thumbnails only refresh on focus.
+## Under the hood
+
+A Rust backend that speaks directly to Windows.
+
+Global hooks catch keys before Windows sees them. WASAPI listens to system audio in real time. COM looks after your media sessions. Native Windows APIs manage Wi-Fi, Bluetooth, USB, battery, audio devices and performance counters — all driven by one spring-timed compositor.
+
+The whole thing sleeps when you don't need it. The visualizer rests when the music stops. The System panel only samples while it's open. The cursor monitor hides when the dock is gone. Thumbnails refresh on focus.
 
 It's fast because it has to be.
 
----
-
-<!-- SHOWCASE: Full-width cinematic video or GIF montage -->
-<!-- ![Bloom Montage](your-montage-url) -->
+Native **x64** and **ARM64** builds are available, and built-in updates pick the right one for your PC.
 
 ---
 
@@ -141,14 +129,16 @@ MpCmdRun.exe -SignatureUpdate
 
 </details>
 
-## Get It Running
+## Get it running
 
-**Download** the latest build from [Releases](https://github.com/SehajveerSingh2005/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
+**Download** the latest build from [Releases](https://github.com/little-systems/bloom/releases/latest). Pick `x64` for most PCs, or `arm64` for Windows on ARM (Snapdragon and other ARM64 PCs).
+
+This repository is the Windows home. Bloom also has native builds for [macOS](https://bloom-for-mac.vercel.app) and [Linux](https://bloom-for-linux.vercel.app).
 
 Or build from source:
 
 ```bash
-git clone https://github.com/SehajveerSingh2005/bloom.git
+git clone https://github.com/little-systems/bloom.git
 cd bloom
 bun install
 bun run tauri dev
@@ -161,9 +151,14 @@ You'll need [Rust](https://rustup.rs/) and [Bun](https://bun.sh/). That's it. On
 ## Contributing
 
 Bloom is open source.
+
 Found a bug? Open an issue.
 Have an idea? Open a feature request first — we'll agree on the approach before you write code. See [CONTRIBUTING.md](CONTRIBUTING.md).
 Want to just say it's cool? A star goes a long way.
+
+## Translations
+
+Help bring Bloom to your language — no coding needed. See [the translation guide](TRANSLATING.md). Partial translations are welcome; untranslated messages use English.
 
 ## Keep it blooming
 
@@ -180,7 +175,3 @@ Licensed under [GPLv3](LICENSE).
 **Your desktop is waiting.**
 
 </div>
-
-## Translations
-
-Help bring Bloom to your language—no coding needed. See [the translation guide](TRANSLATING.md). Partial translations are welcome; untranslated messages use English.

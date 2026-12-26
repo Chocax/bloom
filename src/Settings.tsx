@@ -283,6 +283,8 @@ function SettingsApp() {
 							toggleCalendar={settings.toggleCalendar}
 							controlsPanelEnabled={settings.controlsPanelEnabled}
 							toggleControlsPanel={settings.toggleControlsPanel}
+							commandCenterConfig={settings.commandCenterConfig}
+							handleCommandCenterConfigChange={settings.handleCommandCenterConfigChange}
 							devicesPanelEnabled={settings.devicesPanelEnabled}
 							toggleDevicesPanel={settings.toggleDevicesPanel}
 							systemPanelEnabled={settings.systemPanelEnabled}

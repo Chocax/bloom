@@ -21,6 +21,7 @@ import type { useSettings } from "./useSettings";
 import type { SettingsTab } from "./types";
 import { PreviewMediaPlayer } from "./PreviewMediaPlayer";
 import { PreviewDock } from "./PreviewDock";
+import orangesPreview from "../assets/oranges-preview.webp";
 import "../App.css";
 import "../Dock.css";
 import "../Overlay.css";
@@ -725,13 +726,21 @@ export function FeaturePreview({ tab, settings, focus }: FeaturePreviewProps) {
 					)}
 					<div
 						key={`${selected.id}-${replay}`}
-						className={`feature-preview-stage real-${tab}`}
+						className={`feature-preview-stage real-${tab} feature-${selected.id}`}
 						onMouseEnter={() => setRevealed(true)}
 						onMouseLeave={() => setRevealed(false)}
 						onFocus={() => setRevealed(true)}
 						onBlur={() => setRevealed(false)}
 						tabIndex={0}
 					>
+						<img
+							className="feature-preview-backdrop"
+							src={orangesPreview}
+							alt=""
+							aria-hidden="true"
+							draggable={false}
+						/>
+						<span className="feature-preview-scrim" aria-hidden="true" />
 						{tab === "appearance" && settings.cornersEnabled && (
 							<>
 								<span className="screen-corner top-left" />

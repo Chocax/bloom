@@ -4,6 +4,7 @@ import { motion, AnimatePresence, Reorder } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import "./Dock.css";
 import { EdgeSurface } from "./components/EdgeSurface";
 import { initTheme } from "./theme";
@@ -30,6 +31,14 @@ import {
 	type TrayApp
 } from "./dockApps";
 import { driveLetter, hideDrive, removeCustomFolder, type DockExtra } from "./dockExtras";
+import {
+	DRAG_RAISE_DELAY_MS,
+	droppedFiles,
+	insertionIndex,
+	isPinningDrag,
+	type DockDragEvent,
+	type DraggedItem
+} from "./dockDrop";
 import { createRegionSender, measureElements, padRect, type RegionRect } from "./windowRegion";
 
 // Host processes (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP
@@ -205,6 +214,9 @@ const Dock = memo(function Dock() {
 	const [trayApps, setTrayApps] = useState<TrayApp[]>([]);
 	const iconsRef = useRef<Record<string, string>>({});
 	const pendingIconsRef = useRef(new Set<string>());
+	// Keys whose icon was fetched at dock size (256 px). The tray popup fetches the
+	// smaller shell icon, so an app pinned after showing there fetches again.
+	const largeIconKeysRef = useRef(new Set<string>());
 	const iconGenerationRef = useRef(0);
 	const [, setIconsTick] = useState(0);
 	const [dockMode, setDockMode] = useState(() => {
@@ -290,9 +302,20 @@ const Dock = memo(function Dock() {
 	const [popupBottom, setPopupBottom] = useState(56);
 	const pinnedItemsRef = useRef<AppInfo[]>([]);
 	const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
-	const [scale, setScale] = useState(() =>
+	// The interface scale is applied as webview zoom, so the dock is laid out and
+	// rasterized at its real size. Scaling it with a CSS transform left icons
+	// blurry while idle (#477). The layout code below still divides by `scale`
+	// from when the dock used that transform; with webview zoom the CSS pixel
+	// grid already matches the screen, so it stays 1.
+	const [userScale, setScale] = useState(() =>
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
 	);
+	const scale = 1;
+	useEffect(() => {
+		getCurrentWebview()
+			.setZoom(userScale)
+			.catch(() => {});
+	}, [userScale]);
 	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
 	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
 	const updateDockRectRef = useRef<() => void>(() => {});
@@ -466,7 +489,7 @@ const Dock = memo(function Dock() {
 				(apps) => invoke<AppInfo[]>("refresh_pinned_apps", { apps }),
 				(apps) => {
 					updatePins(apps);
-					apps.forEach((app) => fetchIcon(app.path, app.name));
+					apps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 				}
 			).catch(console.error);
 		};
@@ -524,7 +547,7 @@ const Dock = memo(function Dock() {
 				false
 			);
 			refreshPins();
-			pinned.forEach((app) => fetchIcon(app.path, app.name));
+			pinned.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 
 			// Warm the installed-apps cache in the background so the add-app
 			// popup opens with data ready instead of waiting on the scan.
@@ -674,8 +697,8 @@ const Dock = memo(function Dock() {
 					: next;
 			});
 
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
-			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
+			running.forEach((app) => fetchIcon(app.path, app.name, app.hwnd, true));
 		};
 
 		poll();
@@ -694,24 +717,27 @@ const Dock = memo(function Dock() {
 		};
 	}, [isDragging, pinnedApps]);
 
-	const fetchIcon = async (path: string, name?: string, hwnd?: number) => {
+	const fetchIcon = async (path: string, name?: string, hwnd?: number, large = false) => {
 		// This is an internal launch target, not an executable the shell can resolve.
 		if (path === "bloom-settings") return;
 		const isHost = isBrowserHost(path);
 		const cacheKey =
 			isHost && name ? `${path}:${name.toLowerCase()}` : hwnd ? `${path}-${hwnd}` : path;
 
-		if (iconsRef.current[cacheKey] || pendingIconsRef.current.has(cacheKey)) return;
+		const cached = iconsRef.current[cacheKey] && (!large || largeIconKeysRef.current.has(cacheKey));
+		if (cached || pendingIconsRef.current.has(cacheKey)) return;
 		pendingIconsRef.current.add(cacheKey);
 		const generation = iconGenerationRef.current;
 		try {
 			const icon = await invoke<string | null>("get_app_icon", {
 				path,
 				name: name || null,
-				hwnd: hwnd || null
+				hwnd: hwnd || null,
+				large
 			});
 			if (icon && generation === iconGenerationRef.current) {
 				iconsRef.current[cacheKey] = icon;
+				if (large) largeIconKeysRef.current.add(cacheKey);
 				if (!isHost) iconsRef.current[path] = icon;
 				setIconsTick((t) => t + 1);
 			}
@@ -729,9 +755,10 @@ const Dock = memo(function Dock() {
 			await invoke("clear_icon_cache");
 			iconGenerationRef.current += 1;
 			pendingIconsRef.current.clear();
+			largeIconKeysRef.current.clear();
 			iconsRef.current = {};
 			setIconsTick((t) => t + 1);
-			pinnedApps.forEach((app) => fetchIcon(app.path, app.name));
+			pinnedApps.forEach((app) => fetchIcon(app.path, app.name, undefined, true));
 		} catch (e) {
 			console.error("Failed to clear icon cache:", e);
 		}
@@ -783,7 +810,7 @@ const Dock = memo(function Dock() {
 			delete iconsRef.current[app.path];
 			if (app.hwnd) delete iconsRef.current[`${app.path}-${app.hwnd}`];
 			setIconsTick((t) => t + 1);
-			fetchIcon(app.path, app.name, app.hwnd);
+			fetchIcon(app.path, app.name, app.hwnd, true);
 		} catch (err) {
 			console.error("Failed to remove custom icon:", err);
 		}
@@ -839,28 +866,45 @@ const Dock = memo(function Dock() {
 		handleNewInstance(app);
 	};
 
+	/** Pins apps at `index` among the stored pins (the end by default),
+	 * skipping any already pinned under another entry shape. */
+	const insertPins = (apps: AppInfo[], index?: number) => {
+		const current = pinsRef.current;
+		if (!current) return;
+		const added: AppInfo[] = [];
+		for (const app of apps) {
+			if ([...current, ...added].some((a) => isSameApp(a, app))) continue;
+			added.push({ ...app, is_pinned: true, is_running: false, hwnd: undefined });
+		}
+		if (!added.length) return;
+		const at = index === undefined ? current.length : Math.max(0, Math.min(index, current.length));
+		updatePins([...current.slice(0, at), ...added, ...current.slice(at)]);
+		added.forEach((pin) => fetchIcon(pin.path, pin.name, undefined, true));
+	};
+
+	/** Pins a running app, as its context menu's Pin does. */
+	const pinRunningApp = async (app: AppInfo, index?: number) => {
+		if (!pinsRef.current || app.path === "start") return;
+		// Fuzzy guard: the same app pinned via another entry shape (running
+		// window vs installed shortcut) must never create a duplicate.
+		if (pinsRef.current.some((a) => isSameApp(a, app))) return;
+		// A web app's window carries the web app's id as its path. One that
+		// doesn't (an unusual browser) is its browser's process: pin the
+		// installed web app with its name instead.
+		const installed = await invoke<AppInfo[]>("get_installed_apps").catch(() => []);
+		const pin = pinnableApp(app, installed);
+		// Not in the list yet (installed a moment ago): scan again, and the
+		// pin is repaired when the new list arrives.
+		if (pin === app && isBrowserHost(app.path)) invoke("refresh_installed_apps").catch(() => {});
+		insertPins([pin], index);
+	};
+
 	const togglePin = async (app: AppInfo) => {
 		if (!pinsRef.current || app.path === "start") return;
 		if (app.is_pinned) {
 			updatePins(pinsRef.current.filter((a) => itemKey(a) !== itemKey(app)));
 		} else {
-			// Fuzzy guard: the same app pinned via another entry shape (running
-			// window vs installed shortcut) must never create a duplicate.
-			if (pinsRef.current.some((a) => isSameApp(a, app))) return;
-			// A web app's window carries the web app's id as its path. One that
-			// doesn't (an unusual browser) is its browser's process: pin the
-			// installed web app with its name instead.
-			const installed = await invoke<AppInfo[]>("get_installed_apps").catch(() => []);
-			const pin = pinnableApp(app, installed);
-			// Not in the list yet (installed a moment ago): scan again, and the
-			// pin is repaired when the new list arrives.
-			if (pin === app && isBrowserHost(app.path)) invoke("refresh_installed_apps").catch(() => {});
-			if (pinsRef.current.some((a) => isSameApp(a, pin))) return;
-			updatePins([
-				...pinsRef.current,
-				{ ...pin, is_pinned: true, is_running: false, hwnd: undefined }
-			]);
-			fetchIcon(pin.path, pin.name);
+			await pinRunningApp(app);
 		}
 		closeMenu();
 	};
@@ -1468,6 +1512,144 @@ const Dock = memo(function Dock() {
 	);
 	const unpinnedItems = useMemo(() => dockItems.filter((i) => !i.is_pinned), [dockItems]);
 
+	const runningDragRef = useRef(false);
+	/** The shown pin index a running app dragged to `x` (CSS pixels) would be
+	 * pinned at, or null while it's still outside the pinned icons. */
+	const runningDropIndex = (x: number) => {
+		const pinned = Array.from(document.querySelectorAll<HTMLElement>("[data-dock-pinned]"));
+		const last = pinned[pinned.length - 1]?.getBoundingClientRect();
+		if (!last || x > last.right + 8) return null;
+		return insertionIndex(
+			x,
+			pinned.map((element) => {
+				const rect = element.getBoundingClientRect();
+				return rect.left + rect.width / 2;
+			})
+		);
+	};
+	/** The stored pin index for a shown pin index; shown and stored pins share
+	 * their order. */
+	const storedPinIndex = (shownIndex: number) => {
+		const before = pinnedItems[shownIndex];
+		if (!before) return undefined;
+		const index = (pinsRef.current ?? []).findIndex((app) => itemKey(app) === itemKey(before));
+		return index === -1 ? undefined : index;
+	};
+
+	// Drags from other apps (see dockDrop.ts). A file held over a running
+	// app's icon brings its window forward; dropped on an icon it opens with
+	// that app. Apps (from Start, or program and shortcut files) are pinned
+	// where they're dropped.
+	const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+	const [pinInsertIndex, setPinInsertIndex] = useState<number | null>(null);
+	const externalDragRef = useRef<{
+		items: DraggedItem[];
+		pinning: boolean;
+		hoverKey: string | null;
+		raiseTimer: ReturnType<typeof setTimeout> | null;
+	} | null>(null);
+	const dropStateRef = useRef({ dockItems, storedPinIndex, insertPins, showActionError });
+	dropStateRef.current = { dockItems, storedPinIndex, insertPins, showActionError };
+
+	useEffect(() => {
+		invoke("setup_dock_drop").catch(() => {});
+	}, []);
+
+	useEffect(() => {
+		const pinnedCenters = () =>
+			Array.from(document.querySelectorAll<HTMLElement>("[data-dock-pinned]")).map((element) => {
+				const rect = element.getBoundingClientRect();
+				return rect.left + rect.width / 2;
+			});
+		const keyAt = (x: number, y: number) =>
+			document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-dock-key]")?.dataset.dockKey ??
+			null;
+		const appFor = (key: string | null) =>
+			key ? dropStateRef.current.dockItems.find((app) => itemKey(app) === key) : undefined;
+		const stopRaise = () => {
+			const drag = externalDragRef.current;
+			if (drag?.raiseTimer) clearTimeout(drag.raiseTimer);
+			if (drag) drag.raiseTimer = null;
+		};
+		const finish = () => {
+			stopRaise();
+			externalDragRef.current = null;
+			setDropTargetKey(null);
+			setPinInsertIndex(null);
+		};
+		/** Updates the drag's target for a point in physical window pixels and
+		 * returns it in CSS pixels. */
+		const track = (event: DockDragEvent) => {
+			const drag = externalDragRef.current;
+			if (!drag || event.x === undefined || event.y === undefined) return null;
+			const x = event.x / window.devicePixelRatio;
+			const y = event.y / window.devicePixelRatio;
+			if (drag.pinning) {
+				setPinInsertIndex(insertionIndex(x, pinnedCenters()));
+				return { x, y };
+			}
+			const key = keyAt(x, y);
+			setDropTargetKey(key);
+			if (key !== drag.hoverKey) {
+				drag.hoverKey = key;
+				stopRaise();
+				const app = appFor(key);
+				const hwnd = app?.all_hwnds?.[0]?.[0] ?? app?.hwnd;
+				if (hwnd) {
+					drag.raiseTimer = setTimeout(() => {
+						invoke("raise_window_for_drag", { hwnd }).catch(() => {});
+					}, DRAG_RAISE_DELAY_MS);
+				}
+			}
+			return { x, y };
+		};
+		const drop = async (event: DockDragEvent) => {
+			const drag = externalDragRef.current;
+			const point = track(event);
+			const items = event.items?.length ? event.items : (drag?.items ?? []);
+			const { storedPinIndex: storedIndex, insertPins: pin, showActionError: fail } =
+				dropStateRef.current;
+			finish();
+			if (!drag || !point) return;
+			if (drag.pinning) {
+				const stored = storedIndex(insertionIndex(point.x, pinnedCenters()));
+				const pins = await invoke<AppInfo[]>("dock_pins_for_dropped", { items }).catch(
+					() => null
+				);
+				if (!pins) fail(null);
+				else if (pins.length) pin(pins, stored);
+				return;
+			}
+			const app = appFor(keyAt(point.x, point.y));
+			const files = droppedFiles(items);
+			if (!app || !files.length) return;
+			invoke("open_files_with_app", { appPath: app.path, files }).catch(() => fail(null));
+		};
+		const unlisten = listen<DockDragEvent>("dock-drag", ({ payload }) => {
+			if (payload.kind === "enter") {
+				stopRaise();
+				const items = payload.items ?? [];
+				externalDragRef.current = {
+					items,
+					pinning: isPinningDrag(items),
+					hoverKey: null,
+					raiseTimer: null
+				};
+				track(payload);
+			} else if (payload.kind === "over") {
+				track(payload);
+			} else if (payload.kind === "leave") {
+				finish();
+			} else {
+				void drop(payload);
+			}
+		});
+		return () => {
+			stopRaise();
+			void unlisten.then((stop) => stop());
+		};
+	}, []);
+
 	// Latest state for the Win+Number listener, which subscribes only once.
 	useEffect(() => {
 		pinnedItemsRef.current = pinnedItems;
@@ -1839,7 +2021,7 @@ const Dock = memo(function Dock() {
 									onReorder={handleReorder}
 									className="dock-reorder-group"
 								>
-									{pinnedItems.map((app) => (
+									{pinnedItems.map((app, pinIndex) => (
 										<Reorder.Item
 											as="div"
 											key={itemKey(app)}
@@ -1863,7 +2045,9 @@ const Dock = memo(function Dock() {
 											}}
 										>
 											<motion.div
-												className="dock-icon-wrapper"
+												className={`dock-icon-wrapper${dropTargetKey === itemKey(app) ? " dock-drop-target" : ""}${pinInsertIndex === pinIndex ? " dock-insert-before" : ""}${pinInsertIndex === pinnedItems.length && pinIndex === pinnedItems.length - 1 ? " dock-insert-after" : ""}`}
+												data-dock-key={itemKey(app)}
+												data-dock-pinned=""
 												initial={ITEM_INITIAL}
 												animate={ITEM_ANIMATE}
 												exit={ITEM_EXIT}
@@ -2044,7 +2228,28 @@ const Dock = memo(function Dock() {
 											}
 										}}
 										exit={{ opacity: 0, scale: 0, transition: { duration: 0.12 } }}
-										className="dock-icon-wrapper"
+										className={`dock-icon-wrapper${dropTargetKey === itemKey(app) ? " dock-drop-target" : ""}`}
+										data-dock-key={itemKey(app)}
+										// Dragging a running app into the pinned icons pins it there,
+										// as on the taskbar (#463).
+										drag={app.path === "start" ? false : "x"}
+										dragSnapToOrigin
+										dragMomentum={false}
+										onDragStart={() => {
+											runningDragRef.current = true;
+											setHoveredApp(null);
+											setPressedApp(null);
+										}}
+										onDrag={(_, info) => setPinInsertIndex(runningDropIndex(info.point.x))}
+										onDragEnd={(_, info) => {
+											const index = runningDropIndex(info.point.x);
+											setPinInsertIndex(null);
+											// The click that ends a drag isn't a click on the app.
+											setTimeout(() => {
+												runningDragRef.current = false;
+											}, 0);
+											if (index !== null) void pinRunningApp(app, storedPinIndex(index));
+										}}
 										onContextMenu={(e) => handleContextMenu(e, app)}
 										onMouseEnter={() => setHoveredApp(itemKey(app))}
 										onMouseLeave={() => {
@@ -2059,7 +2264,7 @@ const Dock = memo(function Dock() {
 										onAuxClick={(e) => handleMiddleClick(e, app)}
 										onClick={(e) => {
 											e.stopPropagation();
-											handleAppClick(app);
+											if (!runningDragRef.current) handleAppClick(app);
 										}}
 									>
 										<AnimatePresence>
