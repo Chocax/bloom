@@ -14,7 +14,8 @@
     "format": "oxfmt && cd src-tauri && cargo fmt",
     "i18n:check": "bun scripts/i18n-check.ts",
     "i18n:test": "bun test scripts/i18n.test.ts",
-    "i18n:reference": "bun scripts/i18n-reference.ts"
+    "i18n:reference": "bun scripts/i18n-reference.ts",
+    "test": "bun test"
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",

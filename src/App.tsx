@@ -21,6 +21,7 @@ import {
 	HeadphonesIcon
 } from "./icons";
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
+import { singleFlight } from "./singleFlight";
 import { useWeather } from "./hooks/useWeather";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { t, tCount, resolveLanguage, setLocale, useTranslation, getLocale } from "./i18n";
@@ -552,13 +553,23 @@ function DeviceBudsBattery({ buds }: { buds: BudsBattery }) {
 
 // The shelf is a short-lived stash: one row, newest first, oldest evicted.
 const SHELF_MAX_ITEMS = 10;
+// The open shelf shows three tiles in one row. The pill pads 12px on each
+// side and the shelf pads 14px more, leaving 328px for the row:
+// 3 * 104px tiles + 2 * 8px gaps = 328px. Keep these in sync with App.css.
+const SHELF_WIDTH = 380;
+const BLOOM_PADDING_X = 12;
+const SHELF_PADDING_X = 14;
+const SHELF_GRID_WIDTH = SHELF_WIDTH - (BLOOM_PADDING_X + SHELF_PADDING_X) * 2;
+const SHELF_HEIGHT = 164;
+const SHELF_OVERFLOW_HEIGHT = 178;
+const SHELF_EMPTY_HEIGHT = 130;
 
 const MARQUEE_SPEED = 30; // px/s — constant for all titles
 const MARQUEE_MIN_DURATION = 5; // floor so short titles don't flicker
 
 const TitleMarquee = ({ title }: { title: string }) => {
 	const textRef = useRef<HTMLSpanElement>(null);
-	const containerRef = useRef<HTMLDivElement>(null);
+	const containerRef = useRef<HTMLSpanElement>(null);
 	const [isOverflowing, setIsOverflowing] = useState(false);
 	const [scrollDistance, setScrollDistance] = useState(0);
 	const [scrollDuration, setScrollDuration] = useState(8);
@@ -584,7 +595,7 @@ const TitleMarquee = ({ title }: { title: string }) => {
 	}, [title]);
 
 	return (
-		<div
+		<span
 			ref={containerRef}
 			className="premium-title-wrap"
 			style={{ width: "100%", overflow: "hidden" }}
@@ -601,7 +612,7 @@ const TitleMarquee = ({ title }: { title: string }) => {
 			>
 				{title}
 			</span>
-		</div>
+		</span>
 	);
 };
 
@@ -1519,9 +1530,9 @@ function App() {
 
 	// Previews are generated lazily per path and cached. Images, PDFs, Office
 	// files with a saved thumbnail, and anything Windows can thumbnail (videos,
-	// folders...) show a picture; documents and text files show their opening
-	// text; the rest fall back to an icon for their type. Text items render
-	// their content.
+	// folders...) show a picture; folders fall back to their first image;
+	// documents and text files show their opening text; the rest fall back to
+	// an icon for their type. Text items render their content.
 	const [shelfThumbs, setShelfThumbs] = useState<Record<string, ShelfPreview>>({});
 	const shelfThumbPending = useRef<Set<string>>(new Set());
 	useEffect(() => {
@@ -1638,13 +1649,13 @@ function App() {
 	const shelfGridRef = useRef<HTMLDivElement>(null);
 	// Whether the shelf row overflows, so it gets room for its scrollbar.
 	const [shelfOverflowing, setShelfOverflowing] = useState(false);
-	// Measured against the open shelf's width (380px minus its 14px side
-	// padding) rather than the live one, which is still growing while the
-	// notch animates open. A removed tile stays in the row until its exit
-	// animation ends, so the row is measured again then.
+	// Measured against the open shelf's tile row width rather than the live
+	// one, which is still growing while the notch animates open. A removed
+	// tile stays in the row until its exit animation ends, so the row is
+	// measured again then.
 	const measureShelfOverflow = useCallback(() => {
 		const el = shelfGridRef.current;
-		setShelfOverflowing(!!el && el.scrollWidth > 380 - 28 + 1);
+		setShelfOverflowing(!!el && el.scrollWidth > SHELF_GRID_WIDTH + 1);
 	}, []);
 	useLayoutEffect(measureShelfOverflow, [shelfItems, bloomMode, measureShelfOverflow]);
 	const shelfScrollRafRef = useRef<number | null>(null);
@@ -2771,6 +2782,20 @@ function App() {
 		}
 	}, []);
 
+	// Brings the app playing the displayed media to the front. The backend
+	// targets the very session shown here; repeat clicks while it runs are ignored.
+	const openMediaSource = useMemo(
+		() =>
+			singleFlight(async () => {
+				try {
+					await invoke("open_media_source_app");
+				} catch (e) {
+					console.error("Failed to open the media source app:", e);
+				}
+			}),
+		[]
+	);
+
 	// Slide-push animation for prev/next buttons
 	const prevFront = useAnimation();
 	const prevBack = useAnimation();
@@ -3766,7 +3791,7 @@ function App() {
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (bloomMode === "device" && deviceAlert) return 330;
 		if (isCalendarMode) return 480;
-		if (bloomMode === "shelf") return 380;
+		if (bloomMode === "shelf") return SHELF_WIDTH;
 		if (bloomMode === "command-center" && isOpen)
 			return editingCommandCenter ? COMMAND_CENTER_EDIT_WIDTH : COMMAND_CENTER_WIDTH;
 		if (
@@ -3817,8 +3842,8 @@ function App() {
 		// hover during an OS drag) and is sized to exactly one row of tiles,
 		// plus room for the scrollbar once the tiles overflow it.
 		if (bloomMode === "shelf") {
-			if (shelfItems.length === 0) return 130;
-			return shelfOverflowing ? 190 : 176;
+			if (shelfItems.length === 0) return SHELF_EMPTY_HEIGHT;
+			return shelfOverflowing ? SHELF_OVERFLOW_HEIGHT : SHELF_HEIGHT;
 		}
 		if (bloomMode === "command-center") {
 			if (!isOpen) return 36;
@@ -4058,42 +4083,22 @@ function App() {
 													nextBack={nextBack}
 													onAnimatePrev={animatePrev}
 													onAnimateNext={animateNext}
-													onLayoutChange={(layout) => {
-														setMediaLayout(layout);
-														localStorage.setItem("bloom-media-layout", layout);
-														invoke("save_setting", {
-															key: "bloom-media-layout",
-															value: layout
-														}).catch(console.error);
-														window.dispatchEvent(
-															new CustomEvent("settings-changed", {
-																detail: { key: "media-layout", value: layout }
-															})
-														);
-													}}
+													onOpenSource={openMediaSource}
 												/>
 											) : (
 												<div className="compact-premium-layout">
 													<div className="album-art-section">
-														<motion.div
-															className="premium-album-art"
+														<motion.button
+															type="button"
+															className="premium-album-art media-source-btn"
 															whileHover={{ scale: 1.05 }}
 															whileTap={{ scale: 0.95 }}
+															aria-label={t("notch.music.openSourceApp")}
+															title={t("notch.music.openSourceApp")}
 															onClick={(e) => {
 																e.stopPropagation();
-																setMediaLayout("compact");
-																localStorage.setItem("bloom-media-layout", "compact");
-																invoke("save_setting", {
-																	key: "bloom-media-layout",
-																	value: "compact"
-																}).catch(console.error);
-																window.dispatchEvent(
-																	new CustomEvent("settings-changed", {
-																		detail: { key: "media-layout", value: "compact" }
-																	})
-																);
+																openMediaSource();
 															}}
-															style={{ cursor: "pointer" }}
 														>
 															<AnimatePresence mode="wait" initial={false}>
 																{albumArtUrl ? (
@@ -4120,15 +4125,26 @@ function App() {
 																	</motion.div>
 																)}
 															</AnimatePresence>
-														</motion.div>
+														</motion.button>
 													</div>
 
 													<div className="metadata-controls-section-middle">
 														<div className="track-header-row">
-															<div className="track-info-middle">
+															<button
+																type="button"
+																className="track-info-middle media-source-btn"
+																title={t("notch.music.openSourceApp")}
+																onClick={(e) => {
+																	e.stopPropagation();
+																	openMediaSource();
+																}}
+															>
 																<TitleMarquee title={mediaInfo.title} />
 																<span className="premium-artist">{mediaInfo.artist}</span>
-															</div>
+																<span className="sr-only">
+																	{t("notch.music.openSourceApp")}
+																</span>
+															</button>
 															<div className="header-visualizer-wrap">
 																<div className="header-visualizer">
 																	<Visualizer isPlaying={isPlaying} bars={5} height={18} />

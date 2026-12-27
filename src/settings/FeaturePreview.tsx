@@ -119,9 +119,7 @@ function NotchPreview({
 }) {
 	useTranslation();
 	const [musicOpen, setMusicOpen] = useState(feature === "music");
-	const [previewLayout, setPreviewLayout] = useState(settings.mediaLayout);
 	const [volumeExpanded, setVolumeExpanded] = useState(false);
-	useEffect(() => setPreviewLayout(settings.mediaLayout), [settings.mediaLayout]);
 	const isDevice = feature === "device";
 	const isBattery = feature === "battery";
 	const isMusic = feature === "music";
@@ -138,7 +136,7 @@ function NotchPreview({
 			? 235
 			: isMusic
 				? musicOpen
-					? previewLayout === "compact"
+					? settings.mediaLayout === "compact"
 						? 300
 						: 340
 					: settings.musicCompactNotch
@@ -220,7 +218,7 @@ function NotchPreview({
 					height: isDevice
 						? 76
 						: isMusic && musicOpen
-							? previewLayout === "compact"
+							? settings.mediaLayout === "compact"
 								? 132 + (volumeExpanded ? 36 : 0)
 								: 120
 							: 36,
@@ -232,8 +230,7 @@ function NotchPreview({
 				<EdgeSurface edge="top" flares />
 				{isMusic && musicOpen ? (
 					<PreviewMediaPlayer
-						layout={previewLayout}
-						onLayoutChange={setPreviewLayout}
+						layout={settings.mediaLayout}
 						volumeExpanded={volumeExpanded}
 						onVolumeExpandedChange={setVolumeExpanded}
 					/>

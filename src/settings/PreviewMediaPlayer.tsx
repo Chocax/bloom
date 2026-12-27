@@ -35,12 +35,10 @@ function formatTime(seconds: number) {
 
 export function PreviewMediaPlayer({
 	layout,
-	onLayoutChange,
 	volumeExpanded,
 	onVolumeExpandedChange
 }: {
 	layout: "classic" | "compact";
-	onLayoutChange: (layout: "classic" | "compact") => void;
 	volumeExpanded: boolean;
 	onVolumeExpandedChange: (expanded: boolean) => void;
 }) {
@@ -132,15 +130,7 @@ export function PreviewMediaPlayer({
 			{layout === "compact" ? (
 				<div className="cmp">
 					<div className="cmp-row cmp-row-info">
-						<button
-							type="button"
-							className="settings-preview-art-button"
-							aria-label={t("ui.previewMediaPlayer.showClassicMediaLayout")}
-							title={t("ui.previewMediaPlayer.showClassicLayout")}
-							onClick={() => onLayoutChange("classic")}
-						>
-							{art}
-						</button>
+						<div className="settings-preview-art-button">{art}</div>
 						<div className="cmp-track">
 							<div className="cmp-marquee-wrap">
 								<span className="cmp-title">{getTRACKS()[track].title}</span>
@@ -211,15 +201,7 @@ export function PreviewMediaPlayer({
 			) : (
 				<div className="compact-premium-layout">
 					<div className="album-art-section">
-						<button
-							type="button"
-							className="settings-preview-art-button"
-							aria-label={t("ui.previewMediaPlayer.showCompactMediaLayout")}
-							title={t("ui.previewMediaPlayer.showCompactLayout")}
-							onClick={() => onLayoutChange("compact")}
-						>
-							{art}
-						</button>
+						<div className="settings-preview-art-button">{art}</div>
 					</div>
 					<div className="metadata-controls-section-middle">
 						<div className="track-header-row">
