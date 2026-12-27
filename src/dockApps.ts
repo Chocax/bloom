@@ -27,14 +27,18 @@ export async function refreshDockPins(
 		if (current === snapshot) {
 			if (
 				refreshed.some(
-					(app, index) => app.path !== current[index].path || app.name !== current[index].name
+					(app, index) =>
+						app.path !== current[index].path ||
+						app.name !== current[index].name ||
+						(!!app.executable && !current[index].executable)
 				)
 			) {
 				apply(
 					current.map((app, index) => ({
 						...app,
 						name: refreshed[index].name,
-						path: refreshed[index].path
+						path: refreshed[index].path,
+						executable: app.executable || refreshed[index].executable
 					}))
 				);
 			}
@@ -123,6 +127,24 @@ export function canMatchByProgram(pin: AppInfo, window: AppInfo): boolean {
 	if (isWebAppId(pin.path)) return false;
 	if (!isBrowserProcess(window.executable ?? window.path)) return true;
 	return pin.name.toLowerCase() === window.name.toLowerCase();
+}
+
+/**
+ * Whether an app pinned by its shell id and a window's program are the same
+ * app: the installed-apps scan reads which program each id starts. Only file
+ * names are compared, since an app can start its window from another folder
+ * (Docker Desktop does).
+ */
+export function matchesPinnedExecutable(a: AppInfo, b: AppInfo): boolean {
+	const isId = (app: AppInfo) => !/[\\/]/.test(app.path);
+	if (isId(a) === isId(b)) return false;
+	const [pin, window] = isId(a) ? [a, b] : [b, a];
+	const windowExe = window.executable || window.path.split(/[\\/]/).pop();
+	return (
+		!!pin.executable &&
+		pin.executable.toLowerCase() === windowExe?.toLowerCase() &&
+		canMatchByProgram(pin, window)
+	);
 }
 
 /**
