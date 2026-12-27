@@ -56,6 +56,9 @@ jobs:
       - name: Test translation fallback
         run: bun run i18n:test
 
+      - name: Test frontend helpers
+        run: bun run test
+
       - name: Build frontend
         run: bun run build
 

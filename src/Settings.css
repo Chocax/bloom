@@ -385,7 +385,6 @@ body {
 
 .settings-preview-player { color: var(--bloom-text, #fff); }
 
-.settings-preview-art-button,
 .settings-preview-compact-controls button,
 .settings-preview-classic-controls button {
 	border: 0;
@@ -396,7 +395,6 @@ body {
 }
 
 .settings-preview-art-button { display: block; border-radius: 10px; }
-.settings-preview-art-button:focus-visible,
 .settings-preview-compact-controls button:focus-visible,
 .settings-preview-classic-controls button:focus-visible,
 .settings-preview-dock-item button:focus-visible { outline: 2px solid var(--bloom-accent, #007aff); outline-offset: 2px; }

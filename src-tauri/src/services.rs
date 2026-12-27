@@ -937,12 +937,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
     let (tx, rx) = channel::<SystemCommand>();
     let handle_system = app_handle.clone();
     std::thread::spawn(move || {
-        use base64::{engine::general_purpose, Engine as _};
         use windows::Media::Control::{
             GlobalSystemMediaTransportControlsSessionManager,
             GlobalSystemMediaTransportControlsSessionPlaybackStatus,
         };
-        use windows::Storage::Streams::DataReader;
         use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
         use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator};
         use windows::Win32::System::Com::{
@@ -989,6 +987,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 i64,
                 i64,
             )> = None;
+            // The session Bloom displays and controls: a session that starts
+            // playing takes over, otherwise the choice stays put.
+            let mut selector = crate::media_session::SessionSelector::default();
+            let mut selected_key: Option<String> = None;
+            let mut last_emitted_source: Option<String> = None;
+            let mut last_emitted_key: Option<String> = None;
             let mut last_volume: f32 = -1.0;
             let mut last_muted: bool = false;
 
@@ -1052,28 +1056,40 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         (SystemCommand::SetVolume(_), None) => {}
                         (SystemCommand::MediaPlayPause, _) => {
                             if let Some(ref mgr) = manager {
-                                if let Ok(session) = mgr.GetCurrentSession() {
+                                if let Some(session) = crate::media_session::session_for_controls(
+                                    mgr,
+                                    selected_key.as_deref(),
+                                ) {
                                     let _ = session.TryTogglePlayPauseAsync();
                                 }
                             }
                         }
                         (SystemCommand::MediaNext, _) => {
                             if let Some(ref mgr) = manager {
-                                if let Ok(session) = mgr.GetCurrentSession() {
+                                if let Some(session) = crate::media_session::session_for_controls(
+                                    mgr,
+                                    selected_key.as_deref(),
+                                ) {
                                     let _ = session.TrySkipNextAsync();
                                 }
                             }
                         }
                         (SystemCommand::MediaPrevious, _) => {
                             if let Some(ref mgr) = manager {
-                                if let Ok(session) = mgr.GetCurrentSession() {
+                                if let Some(session) = crate::media_session::session_for_controls(
+                                    mgr,
+                                    selected_key.as_deref(),
+                                ) {
                                     let _ = session.TrySkipPreviousAsync();
                                 }
                             }
                         }
                         (SystemCommand::MediaSeek(position_ms), _) => {
                             if let Some(ref mgr) = manager {
-                                if let Ok(session) = mgr.GetCurrentSession() {
+                                if let Some(session) = crate::media_session::session_for_controls(
+                                    mgr,
+                                    selected_key.as_deref(),
+                                ) {
                                     let ticks = position_ms * 10_000;
                                     let _ = session.TryChangePlaybackPositionAsync(ticks);
                                 }
@@ -1113,158 +1129,91 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
                 if last_processed_media.elapsed().as_millis() >= 2000 {
                     last_processed_media = std::time::Instant::now();
-                    let mut best_info: Option<MediaInfo> = None;
+                    let mut selected_info: Option<MediaInfo> = None;
+                    let mut selected_aumid: Option<String> = None;
                     if let Some(ref mgr) = manager {
                         if let Ok(sessions) = mgr.GetSessions() {
+                            let mut live = Vec::new();
+                            let mut aumids = Vec::new();
                             for i in 0..sessions.Size().unwrap_or(0) {
                                 if let Ok(session) = sessions.GetAt(i) {
-                                    let is_playing = session
-										.GetPlaybackInfo()
-										.ok()
-										.and_then(|p| p.PlaybackStatus().ok())
-										== Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-                                    if let Ok(props) = session
-                                        .TryGetMediaPropertiesAsync()
-                                        .and_then(|op| op.join())
-                                    {
-                                        let title = props.Title().unwrap_or_default().to_string();
-                                        if !title.is_empty() {
-                                            let artist =
-                                                props.Artist().unwrap_or_default().to_string();
-                                            let mut artwork = None;
-                                            let mut got_art_from_cache = false;
-                                            if let Some((
-                                                ref last_title,
-                                                ref last_artist,
-                                                _,
-                                                _,
-                                                ref last_art,
-                                                _,
-                                                _,
-                                            )) = last_emitted_info
-                                            {
-                                                if last_title == &title && last_artist == &artist {
-                                                    artwork = last_art
-                                                        .as_ref()
-                                                        .map(|art| vec![art.clone()]);
-                                                    got_art_from_cache = true;
-                                                }
-                                            }
-
-                                            if !got_art_from_cache {
-                                                artwork = (|| -> Option<Vec<String>> {
-                                                    let stream = props
-                                                        .Thumbnail()
-                                                        .ok()?
-                                                        .OpenReadAsync()
-                                                        .ok()?
-                                                        .join()
-                                                        .ok()?;
-                                                    let content_type = stream
-                                                        .ContentType()
-                                                        .ok()?
-                                                        .to_string()
-                                                        .split(',')
-                                                        .next()
-                                                        .unwrap_or("image/jpeg")
-                                                        .trim()
-                                                        .to_string();
-                                                    let reader =
-                                                        DataReader::CreateDataReader(&stream)
-                                                            .ok()?;
-                                                    let mut all_bytes = Vec::new();
-                                                    let chunk_size = 65536u32;
-                                                    loop {
-                                                        let loaded = reader
-                                                            .LoadAsync(chunk_size)
-                                                            .ok()?
-                                                            .join()
-                                                            .ok()?;
-                                                        if loaded == 0 {
-                                                            break;
-                                                        }
-                                                        let mut chunk = vec![0u8; loaded as usize];
-                                                        reader.ReadBytes(&mut chunk).ok()?;
-                                                        all_bytes.extend_from_slice(&chunk);
-                                                    }
-                                                    if all_bytes.is_empty() {
-                                                        return None;
-                                                    }
-                                                    Some(vec![format!(
-                                                        "data:{};base64,{}",
-                                                        content_type,
-                                                        general_purpose::STANDARD.encode(all_bytes)
-                                                    )])
-                                                })(
-                                                );
-                                            }
-
-                                            // Extract timeline properties for progress bar
-                                            let (position_ms, duration_ms, seek_enabled) = {
-                                                let defaults = (0i64, 0i64, false);
-                                                match session.GetTimelineProperties() {
-                                                    Ok(timeline) => {
-                                                        let start = timeline
-                                                            .StartTime()
-                                                            .map(|t| t.Duration / 10_000)
-                                                            .unwrap_or(0);
-                                                        let end = timeline
-                                                            .EndTime()
-                                                            .map(|t| t.Duration / 10_000)
-                                                            .unwrap_or(0);
-                                                        let pos = timeline
-                                                            .Position()
-                                                            .map(|t| t.Duration / 10_000)
-                                                            .unwrap_or(0);
-                                                        let dur = (end - start).max(0);
-                                                        // If duration is 0 but position > 0, some players don't report start/end
-                                                        // but still track position — use position as fallback duration indicator
-                                                        let effective_dur =
-                                                            if dur > 0 { dur } else { 0 };
-                                                        // Check if seeking is supported
-                                                        let seek = session
-                                                            .GetPlaybackInfo()
-                                                            .ok()
-                                                            .and_then(|pi| pi.Controls().ok())
-                                                            .map(|c| {
-                                                                c.IsPlaybackPositionEnabled()
-                                                                    .unwrap_or(false)
-                                                            })
-                                                            .unwrap_or(false);
-                                                        (pos, effective_dur, seek)
-                                                    }
-                                                    Err(_) => defaults,
-                                                }
-                                            };
-
-                                            let now_ms = std::time::SystemTime::now()
-                                                .duration_since(std::time::UNIX_EPOCH)
-                                                .map(|d| d.as_millis() as u64)
-                                                .unwrap_or(0);
-                                            let info = MediaInfo {
-                                                title,
-                                                artist,
-                                                is_playing,
-                                                has_media: true,
-                                                artwork,
-                                                position_ms,
-                                                duration_ms,
-                                                seek_enabled,
-                                                position_updated_at: now_ms,
-                                            };
-                                            if is_playing {
-                                                best_info = Some(info);
-                                                break;
-                                            } else if best_info.is_none() {
-                                                best_info = Some(info);
-                                            }
-                                        }
-                                    }
+                                    aumids.push(
+                                        session
+                                            .SourceAppUserModelId()
+                                            .map(|id| id.to_string())
+                                            .unwrap_or_default(),
+                                    );
+                                    live.push(session);
                                 }
+                            }
+                            let keys = crate::media_session::session_keys(&aumids);
+                            let system_aumid = mgr
+                                .GetCurrentSession()
+                                .ok()
+                                .and_then(|s| s.SourceAppUserModelId().ok())
+                                .map(|id| id.to_string());
+                            let mut entries = Vec::new();
+                            for ((session, aumid), key) in live.into_iter().zip(aumids).zip(keys) {
+                                let playing = session
+                                    .GetPlaybackInfo()
+                                    .ok()
+                                    .and_then(|p| p.PlaybackStatus().ok())
+                                    == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                                // A session with no title yet (loading, an ad, a metadata
+                                // gap) still takes part in selection so a brief gap does
+                                // not drop the selection or look like a new start.
+                                let media = session
+                                    .TryGetMediaPropertiesAsync()
+                                    .and_then(|op| op.join())
+                                    .ok()
+                                    .and_then(|props| {
+                                        let title = props.Title().unwrap_or_default().to_string();
+                                        (!title.is_empty()).then_some((props, title))
+                                    });
+                                let candidate = crate::media_session::SessionCandidate {
+                                    key,
+                                    playing,
+                                    system_current: system_aumid.as_deref() == Some(aumid.as_str()),
+                                };
+                                entries.push((candidate, aumid, session, media));
+                            }
+                            let candidates: Vec<_> = entries.iter().map(|e| e.0.clone()).collect();
+                            selected_key = selector.update(&candidates);
+                            let chosen = selected_key
+                                .as_deref()
+                                .and_then(|k| entries.iter().find(|e| e.0.key == k));
+                            if let Some((candidate, aumid, session, Some((props, title)))) = chosen
+                            {
+                                let artist = props.Artist().unwrap_or_default().to_string();
+                                let cached_art = last_emitted_info.as_ref().and_then(
+                                    |(last_title, last_artist, _, _, last_art, _, _)| {
+                                        crate::media_session::artwork_cache_matches(
+                                            last_emitted_key.as_deref(),
+                                            last_title,
+                                            last_artist,
+                                            &candidate.key,
+                                            title,
+                                            &artist,
+                                        )
+                                        .then(|| last_art.clone())
+                                    },
+                                );
+                                selected_info = Some(crate::media_session::read_media_info(
+                                    session,
+                                    props,
+                                    title.clone(),
+                                    candidate.playing,
+                                    cached_art,
+                                ));
+                                selected_aumid = Some(aumid.clone());
                             }
                         }
                     }
-                    let current = best_info.unwrap_or(MediaInfo {
+                    // What the command that opens the player must target.
+                    if let Ok(mut source) = crate::state::SELECTED_MEDIA_SOURCE.lock() {
+                        *source = selected_aumid.clone();
+                    }
+                    let current = selected_info.unwrap_or(MediaInfo {
                         title: "".into(),
                         artist: "".into(),
                         is_playing: false,
@@ -1277,13 +1226,15 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     });
                     let art_str = current.artwork.as_ref().and_then(|a| a.first()).cloned();
                     if last_emitted_info.as_ref().is_none_or(|(t, a, p, h, art, pos, _dur)| {
-                        t != &current.title || a != &current.artist || p != &current.is_playing || h != &current.has_media || art != &art_str ||
+                        t != &current.title || a != &current.artist || p != &current.is_playing || h != &current.has_media || art != &art_str || last_emitted_source != selected_aumid || last_emitted_key != selected_key ||
                         // For position: emit if >1s difference (avoid spamming on every poll)
                         (*pos - current.position_ms).abs() > 1000
                     }) {
                         let _ = handle_system.emit("media-update", current.clone());
                         ANY_MEDIA_PLAYING.store(current.is_playing, Ordering::Relaxed);
                         last_emitted_info = Some((current.title, current.artist, current.is_playing, current.has_media, art_str, current.position_ms, current.duration_ms));
+                        last_emitted_source = selected_aumid;
+                        last_emitted_key = selected_key.clone();
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(64));
@@ -5254,9 +5205,10 @@ pub fn trigger_app_scan() {
                                         };
 
                                         if is_launchable_entry(&name, &path) {
-                                            // AUMIDs have no executable of their own; storing the
-                                            // whole id here would make exe-name matching think any
-                                            // browser window belongs to this app.
+                                            // An AUMID has no executable of its own, so use the one
+                                            // its shortcut starts. Storing the whole id here would
+                                            // make exe-name matching think any browser window
+                                            // belongs to this app.
                                             let executable =
                                                 if path.contains('\\') || path.contains('/') {
                                                     std::path::Path::new(&path)
@@ -5264,7 +5216,8 @@ pub fn trigger_app_scan() {
                                                         .and_then(|n| n.to_str())
                                                         .map(|s| s.to_string())
                                                 } else {
-                                                    None
+                                                    shortcut_target(absolute_pidl)
+                                                        .and_then(|target| own_executable(&target))
                                                 };
                                             apps.push(AppInfo {
                                                 name,
@@ -5318,6 +5271,7 @@ pub fn trigger_app_scan() {
         unsafe {
             CoUninitialize();
         }
+        forget_shared_executables(&mut apps);
 
         if let Some(c) = INSTALLED_APPS_CACHE.get() {
             if let Ok(mut lock) = c.lock() {
@@ -5379,6 +5333,84 @@ fn is_helper_name(name: &str) -> bool {
     lower
         .split(|c: char| !c.is_alphanumeric())
         .any(|token| HELPER_WORDS.contains(&token))
+}
+
+/// The program an apps-folder entry starts: its shortcut's target. Packaged
+/// apps have none.
+unsafe fn shortcut_target(
+    pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST,
+) -> Option<String> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromIDList};
+
+    // System.Link.TargetParsingPath
+    let key = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
+        pid: 2,
+    };
+    let item: IShellItem2 = SHCreateItemFromIDList(pidl).ok()?;
+    let value = item.GetString(&key).ok()?;
+    let target = String::from_utf16_lossy(value.as_wide());
+    windows::Win32::System::Com::CoTaskMemFree(Some(value.0 as *const _));
+    Some(target).filter(|target| !target.is_empty())
+}
+
+/// The file name of a shortcut's target when it is the app's own program.
+/// Browsers, runtimes and launchers start many apps, so a window of theirs
+/// says nothing about which app it is.
+fn own_executable(target: &str) -> Option<String> {
+    const SHARED: &[&str] = &[
+        "brave.exe",
+        "chrome.exe",
+        "chrome_proxy.exe",
+        "cmd.exe",
+        "conhost.exe",
+        "cscript.exe",
+        "explorer.exe",
+        "java.exe",
+        "javaw.exe",
+        "mmc.exe",
+        "msedge.exe",
+        "msedge_proxy.exe",
+        "mshta.exe",
+        "msiexec.exe",
+        "node.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "py.exe",
+        "python.exe",
+        "pythonw.exe",
+        "pyw.exe",
+        "rundll32.exe",
+        "update.exe",
+        "vivaldi.exe",
+        "wscript.exe",
+    ];
+    let file = target.rsplit(['\\', '/']).next()?.trim();
+    let lower = file.to_lowercase();
+    (lower.len() > ".exe".len() && lower.ends_with(".exe") && !SHARED.contains(&lower.as_str()))
+        .then(|| file.to_string())
+}
+
+/// Several apps can also start one program that isn't on the list above. Its
+/// windows can't tell them apart either, so none of those ids keeps it.
+fn forget_shared_executables(apps: &mut [AppInfo]) {
+    let is_id = |app: &AppInfo| !app.path.contains(['\\', '/']);
+    let mut starts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for app in apps.iter().filter(|app| is_id(app)) {
+        if let Some(exe) = &app.executable {
+            *starts.entry(exe.to_lowercase()).or_default() += 1;
+        }
+    }
+    for app in apps.iter_mut().filter(|app| is_id(app)) {
+        if app
+            .executable
+            .as_ref()
+            .is_some_and(|exe| starts[&exe.to_lowercase()] > 1)
+        {
+            app.executable = None;
+        }
+    }
 }
 
 fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32) {
@@ -6531,6 +6563,45 @@ fn recover_from_webview_failure(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_ids_keep_the_program_only_they_start() {
+        use super::own_executable;
+        assert_eq!(
+            own_executable("C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe").as_deref(),
+            Some("Docker Desktop.exe")
+        );
+        for shared in [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome_proxy.exe",
+            "C:\\Python314\\pythonw.exe",
+            "C:\\Users\\x\\AppData\\Local\\Discord\\Update.exe",
+        ] {
+            assert_eq!(own_executable(shared), None, "{shared}");
+        }
+        assert_eq!(own_executable("C:\\Docs\\Manual.pdf"), None);
+
+        let app = |path: &str, exe: &str| crate::types::AppInfo {
+            name: path.into(),
+            path: path.into(),
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: Some(exe.into()),
+            all_hwnds: None,
+        };
+        let mut apps = vec![
+            app("com.nvidia.nvapp", "NVIDIA App.exe"),
+            app("Suite.Writer", "suite.exe"),
+            app("Suite.Calc", "Suite.exe"),
+            app("C:\\Suite\\suite.exe", "suite.exe"),
+        ];
+        super::forget_shared_executables(&mut apps);
+        let kept: Vec<_> = apps.iter().map(|app| app.executable.as_deref()).collect();
+        assert_eq!(
+            kept,
+            [Some("NVIDIA App.exe"), None, None, Some("suite.exe")]
+        );
+    }
+
     #[test]
     fn smart_dock_overlap_uses_the_expanded_bar_instead_of_the_live_pill() {
         let expanded = super::dock_span_px(

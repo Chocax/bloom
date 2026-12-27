@@ -2,6 +2,7 @@
 //! full, the power mode and the battery's health, as the taskbar's battery
 //! icon and Windows' battery settings report them.
 
+use crate::utils::ComGuard;
 use serde::Serialize;
 use windows::core::w;
 use windows::Devices::Power::Battery;
@@ -137,32 +138,6 @@ fn details_sync() -> BatteryDetails {
         details.health_percent = health_percent(full, design);
     }
     details
-}
-
-/// Initializes COM on the current thread for the guard's lifetime. Every
-/// successful `CoInitializeEx` (S_FALSE included, when the thread already had
-/// COM) must be balanced by `CoUninitialize` on the same thread; a failed one
-/// (such as RPC_E_CHANGED_MODE) must not be. The command runs on pooled
-/// blocking threads, so an unbalanced call would accumulate across hovers.
-struct ComGuard {
-    initialized: bool,
-}
-
-impl ComGuard {
-    fn new() -> Self {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-        Self {
-            initialized: unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok(),
-        }
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.initialized {
-            unsafe { windows::Win32::System::Com::CoUninitialize() };
-        }
-    }
 }
 
 #[tauri::command]

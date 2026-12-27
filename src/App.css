@@ -1,5 +1,52 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap");
 
+/* Buttons that open the app playing the media. Reset first so the element
+   rules that follow (album art, track info) keep control of the look. */
+.media-source-btn {
+	appearance: none;
+	display: block;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.media-source-btn:disabled {
+	cursor: default;
+}
+
+.media-source-btn:focus-visible {
+	outline: 2px solid rgba(255, 255, 255, 0.7);
+	outline-offset: 2px;
+}
+
+.track-info-middle.media-source-btn:not(:disabled):hover .premium-title,
+.cmp-track.media-source-btn:not(:disabled):hover .cmp-title {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.cmp-art.media-source-btn:not(:disabled):hover {
+	filter: brightness(1.12);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
 html,
 body {
 	margin: 0;
@@ -1297,6 +1344,7 @@ img {
 }
 
 .premium-title-wrap {
+	display: block;
 	-webkit-mask-image: linear-gradient(to right, black calc(100% - 8px), transparent 100%);
 	mask-image: linear-gradient(to right, black calc(100% - 8px), transparent 100%);
 }
@@ -1649,7 +1697,9 @@ img {
 .shelf-items-grid {
 	flex: 1;
 	position: relative;
+	box-sizing: border-box;
 	display: flex;
+	align-items: flex-start;
 	gap: 8px;
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -1689,6 +1739,7 @@ img {
 
 .shelf-tile {
 	position: relative;
+	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
@@ -1707,7 +1758,7 @@ img {
 
 .shelf-tile-preview {
 	position: relative;
-	height: 84px;
+	height: 72px;
 	border-radius: 8px;
 	background: rgba(255, 255, 255, 0.05);
 	display: flex;
@@ -1780,6 +1831,7 @@ img {
 
 .shelf-tile-name {
 	font-size: 11px;
+	line-height: 1.2;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -2440,6 +2492,7 @@ img {
 }
 
 .cmp-marquee-wrap {
+	display: block;
 	width: 100%;
 	overflow: hidden;
 	-webkit-mask-image: linear-gradient(to right, black calc(100% - 8px), transparent 100%);

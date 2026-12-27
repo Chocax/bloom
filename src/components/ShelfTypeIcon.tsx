@@ -102,7 +102,7 @@ const BY_EXTENSION = new Map(
 export function ShelfTypeIcon({
 	name,
 	folder,
-	size = 26,
+	size = 28,
 	className
 }: {
 	name: string;

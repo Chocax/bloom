@@ -297,6 +297,7 @@
 		},
 		"music": {
 			"artAlt": "Art",
+			"openSourceApp": "Open the app playing this",
 			"volume": "Volume",
 			"audioOutput": "Audio Output"
 		},

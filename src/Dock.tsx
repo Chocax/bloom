@@ -19,6 +19,7 @@ import {
 	isWebAppId,
 	dockIconKey,
 	matchesPackagedExecutable,
+	matchesPinnedExecutable,
 	mergeTrayApps,
 	parseHiddenBackgroundPaths,
 	pinnableApp,
@@ -100,6 +101,7 @@ export function isSameApp(a: AppInfo, b: AppInfo): boolean {
 	// Browser hosts run many apps under one exe — only the full identity
 	// (which folds in the window/AUMID name) can match those.
 	if (isBrowserHost(a.path) || isBrowserHost(b.path)) return false;
+	if (matchesPinnedExecutable(a, b)) return true;
 	const aId = isIdentifier(a.path);
 	const bId = isIdentifier(b.path);
 	// Two opaque shell ids match only exactly (checked above).
