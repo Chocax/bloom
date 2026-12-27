@@ -41,12 +41,36 @@ const TEXT_EXTS: &[&str] = &[
     "ps1", "bat", "cmd", "sql", "lua", "srt", "vtt",
 ];
 
+/// First picture inside a folder (by name), so a folder without Explorer's
+/// folder thumbnail still previews its contents instead of only an icon.
+fn folder_image_thumbnail(folder: &Path) -> Option<String> {
+    let mut images: Vec<std::path::PathBuf> = Vec::new();
+    let entries = std::fs::read_dir(folder).ok()?;
+    for entry in entries.flatten().take(256) {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if IMAGE_EXTS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+            images.push(path);
+        }
+    }
+    images.sort();
+    images.iter().find_map(|path| image_thumbnail(path))
+}
+
+/// Preview for a shelf item: a picture, the opening text, or neither (the
+/// frontend then shows an icon for the file type). Folders use Explorer's
+/// folder thumbnail when it has one, or the first image inside them.
 pub fn preview(path: &str) -> ShelfPreview {
     let p = Path::new(path);
     let folder = p.is_dir();
     if folder {
         return ShelfPreview {
-            thumb: shell_thumbnail(path),
+            thumb: shell_thumbnail(path).or_else(|| folder_image_thumbnail(p)),
             text: None,
             folder,
         };
@@ -59,30 +83,28 @@ pub fn preview(path: &str) -> ShelfPreview {
     let ext = ext.as_str();
 
     let mut text = None;
-    let thumb = if IMAGE_EXTS.contains(&ext) {
+    let mut thumb = if IMAGE_EXTS.contains(&ext) {
         image_thumbnail(p)
     } else if ext == "pdf" {
         pdf_thumbnail(path)
     } else if OFFICE_EXTS.contains(&ext) {
-        let embedded = office_thumbnail(p);
-        if embedded.is_none() {
-            text = office_text(p, ext);
-        }
-        embedded
+        office_thumbnail(p)
     } else {
         None
     };
-    // Anything else Windows can thumbnail (videos, fonts, files with a
-    // third-party previewer), then the opening lines of text files.
-    let thumb = thumb.or_else(|| {
-        if text.is_none() {
-            shell_thumbnail(path)
-        } else {
-            None
+    // Anything without a direct preview goes through Explorer's thumbnail
+    // provider: videos, audio art, fonts, Office files without an embedded
+    // thumbnail, and files with a third-party previewer. Text files still
+    // fall through to their opening text if Windows has no thumbnail.
+    if thumb.is_none() {
+        thumb = shell_thumbnail(path);
+    }
+    if thumb.is_none() {
+        if OFFICE_EXTS.contains(&ext) {
+            text = office_text(p, ext);
+        } else if TEXT_EXTS.contains(&ext) {
+            text = plain_text(p);
         }
-    });
-    if thumb.is_none() && text.is_none() && TEXT_EXTS.contains(&ext) {
-        text = plain_text(p);
     }
     ShelfPreview {
         thumb,
@@ -335,6 +357,25 @@ mod tests {
             snippet(&xml_text(xml)).as_deref(),
             Some("Hello & welcome\nSecond line")
         );
+    }
+
+    #[test]
+    fn folder_preview_falls_back_to_first_image() {
+        use image::{ImageBuffer, Rgba};
+        let dir = std::env::temp_dir().join(format!("bloom-shelf-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        assert!(folder_image_thumbnail(&dir.join("empty")).is_none());
+
+        let image: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_pixel(4, 4, Rgba([255, 0, 0, 255]));
+        image.save(dir.join("b.png")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"hello").unwrap();
+        let thumb = folder_image_thumbnail(&dir);
+        assert!(thumb
+            .as_deref()
+            .is_some_and(|uri| uri.starts_with("data:image/png;base64,")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

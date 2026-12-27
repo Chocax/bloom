@@ -96,7 +96,7 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 
 | Key                   | Type                 | Default   | Description                                                                                                    |
 | --------------------- | -------------------- | --------- | -------------------------------------------------------------------------------------------------------------- |
-| `bloom-shelf-persist` | `"true"` / `"false"` | `"false"` | Keep notch shelf items across restarts. Off = items are cleared when Bloom closes. Max 10 items, newest first. |
+| `bloom-shelf-persist` | `"true"` / `"false"` | `"false"` | Keep notch shelf items across restarts. Turning it on keeps the items already on the shelf; off = items are cleared when Bloom closes. Max 10 items, newest first. |
 
 ### Music Appearance
 
