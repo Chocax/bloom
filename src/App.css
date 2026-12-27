@@ -1697,7 +1697,9 @@ img {
 .shelf-items-grid {
 	flex: 1;
 	position: relative;
+	box-sizing: border-box;
 	display: flex;
+	align-items: flex-start;
 	gap: 8px;
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -1737,6 +1739,7 @@ img {
 
 .shelf-tile {
 	position: relative;
+	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
@@ -1755,7 +1758,7 @@ img {
 
 .shelf-tile-preview {
 	position: relative;
-	height: 84px;
+	height: 72px;
 	border-radius: 8px;
 	background: rgba(255, 255, 255, 0.05);
 	display: flex;
@@ -1828,6 +1831,7 @@ img {
 
 .shelf-tile-name {
 	font-size: 11px;
+	line-height: 1.2;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

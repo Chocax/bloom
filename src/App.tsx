@@ -553,6 +553,16 @@ function DeviceBudsBattery({ buds }: { buds: BudsBattery }) {
 
 // The shelf is a short-lived stash: one row, newest first, oldest evicted.
 const SHELF_MAX_ITEMS = 10;
+// The open shelf shows three tiles in one row. The pill pads 12px on each
+// side and the shelf pads 14px more, leaving 328px for the row:
+// 3 * 104px tiles + 2 * 8px gaps = 328px. Keep these in sync with App.css.
+const SHELF_WIDTH = 380;
+const BLOOM_PADDING_X = 12;
+const SHELF_PADDING_X = 14;
+const SHELF_GRID_WIDTH = SHELF_WIDTH - (BLOOM_PADDING_X + SHELF_PADDING_X) * 2;
+const SHELF_HEIGHT = 164;
+const SHELF_OVERFLOW_HEIGHT = 178;
+const SHELF_EMPTY_HEIGHT = 130;
 
 const MARQUEE_SPEED = 30; // px/s — constant for all titles
 const MARQUEE_MIN_DURATION = 5; // floor so short titles don't flicker
@@ -1520,9 +1530,9 @@ function App() {
 
 	// Previews are generated lazily per path and cached. Images, PDFs, Office
 	// files with a saved thumbnail, and anything Windows can thumbnail (videos,
-	// folders...) show a picture; documents and text files show their opening
-	// text; the rest fall back to an icon for their type. Text items render
-	// their content.
+	// folders...) show a picture; folders fall back to their first image;
+	// documents and text files show their opening text; the rest fall back to
+	// an icon for their type. Text items render their content.
 	const [shelfThumbs, setShelfThumbs] = useState<Record<string, ShelfPreview>>({});
 	const shelfThumbPending = useRef<Set<string>>(new Set());
 	useEffect(() => {
@@ -1639,13 +1649,13 @@ function App() {
 	const shelfGridRef = useRef<HTMLDivElement>(null);
 	// Whether the shelf row overflows, so it gets room for its scrollbar.
 	const [shelfOverflowing, setShelfOverflowing] = useState(false);
-	// Measured against the open shelf's width (380px minus its 14px side
-	// padding) rather than the live one, which is still growing while the
-	// notch animates open. A removed tile stays in the row until its exit
-	// animation ends, so the row is measured again then.
+	// Measured against the open shelf's tile row width rather than the live
+	// one, which is still growing while the notch animates open. A removed
+	// tile stays in the row until its exit animation ends, so the row is
+	// measured again then.
 	const measureShelfOverflow = useCallback(() => {
 		const el = shelfGridRef.current;
-		setShelfOverflowing(!!el && el.scrollWidth > 380 - 28 + 1);
+		setShelfOverflowing(!!el && el.scrollWidth > SHELF_GRID_WIDTH + 1);
 	}, []);
 	useLayoutEffect(measureShelfOverflow, [shelfItems, bloomMode, measureShelfOverflow]);
 	const shelfScrollRafRef = useRef<number | null>(null);
@@ -3781,7 +3791,7 @@ function App() {
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (bloomMode === "device" && deviceAlert) return 330;
 		if (isCalendarMode) return 480;
-		if (bloomMode === "shelf") return 380;
+		if (bloomMode === "shelf") return SHELF_WIDTH;
 		if (bloomMode === "command-center" && isOpen)
 			return editingCommandCenter ? COMMAND_CENTER_EDIT_WIDTH : COMMAND_CENTER_WIDTH;
 		if (
@@ -3832,8 +3842,8 @@ function App() {
 		// hover during an OS drag) and is sized to exactly one row of tiles,
 		// plus room for the scrollbar once the tiles overflow it.
 		if (bloomMode === "shelf") {
-			if (shelfItems.length === 0) return 130;
-			return shelfOverflowing ? 190 : 176;
+			if (shelfItems.length === 0) return SHELF_EMPTY_HEIGHT;
+			return shelfOverflowing ? SHELF_OVERFLOW_HEIGHT : SHELF_HEIGHT;
 		}
 		if (bloomMode === "command-center") {
 			if (!isOpen) return 36;
